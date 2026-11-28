@@ -42,6 +42,24 @@ export const createRole = z.object({
   }).strict()).max(8),
 }).strict();
 
+export const editRole = createRole.required().extend({
+  description: z.string().trim().max(500),
+  status,
+  branchScope: scope,
+  selectedBranchIds: z.array(z.string().regex(/^[a-f0-9]{24}$/i).transform(value => value.toLowerCase())),
+  approvalLevel: z.number().int().min(0),
+  approvalLimit: approvalLimit.nullable(),
+  expectedRevision: z.number().int().min(0),
+});
+
+export const cloneRole = createRole.pick({ name: true }).extend({
+  description: z.string().trim().max(500).optional(),
+  status: status.default("INACTIVE"),
+  expectedRevision: z.number().int().min(0),
+});
+
+export const replaceGrants = editRole.pick({ permissions: true, expectedRevision: true });
+
 export function validGrants(permissions: z.infer<typeof createRole>["permissions"]) {
   return new Set(permissions.map(grant => grant.module)).size === permissions.length &&
     permissions.every(({module, actions}) => {

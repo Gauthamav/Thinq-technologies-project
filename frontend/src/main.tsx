@@ -1,12 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useForm } from "react-hook-form";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { z } from "zod";
 import { api, ApiError } from "./api";
 import type { Session } from "./api";
-import { CreateRole, RoleList } from "./roles";
+import { RoleForm, RoleList, RolePage } from "./roles";
 import "./index.css";
 
 const schema = z.object({
@@ -59,7 +60,7 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   );
 }
 
-function Workspace({ session, onLogout, creating = false }: { session: Session; onLogout: () => void; creating?: boolean }) {
+function Workspace({ session, onLogout, children }: { session: Session; onLogout: () => void; children?: ReactNode }) {
   const [logoutError, setLogoutError] = useState("");
   const [busy, setBusy] = useState(false);
   const admin = session.access.isSystemAdmin;
@@ -89,7 +90,7 @@ function Workspace({ session, onLogout, creating = false }: { session: Session; 
       <main className="mx-auto max-w-6xl px-6 py-10">
         {logoutError && <p role="alert" className="mb-5 text-red-800">{logoutError}</p>}
         <p className="text-sm font-semibold text-action">{admin ? "Access Control" : session.access.roleName}</p>
-        {admin ? (creating ? <CreateRole /> : <RoleList />) : (
+        {admin ? (children ?? <RoleList />) : (
           <>
           <h1 className="mt-2 text-3xl font-bold">Employee workspace</h1>
           <ul className="mt-6 grid gap-4 sm:grid-cols-2">
@@ -135,13 +136,17 @@ function App() {
   const workspace = session
     ? <Workspace session={session} onLogout={() => setSession(null)} />
     : <Navigate to="/login" replace />;
+  const adminPage = (content: ReactNode) => session?.access.isSystemAdmin
+    ? <Workspace session={session} onLogout={() => setSession(null)}>{content}</Workspace>
+    : <Navigate to={session ? "/workspace" : "/login"} replace />;
   return (
     <Routes>
       <Route path="/login" element={session ? <Navigate to={home} replace /> : <Login onLogin={setSession} />} />
       <Route path="/roles" element={session && home !== "/roles" ? <Navigate to={home} replace /> : workspace} />
-      <Route path="/roles/new" element={session?.access.isSystemAdmin
-        ? <Workspace session={session} onLogout={() => setSession(null)} creating />
-        : <Navigate to={session ? "/workspace" : "/login"} replace />} />
+      <Route path="/roles/new" element={adminPage(<RoleForm />)} />
+      <Route path="/roles/:id" element={adminPage(<RolePage mode="view" />)} />
+      <Route path="/roles/:id/edit" element={adminPage(<RolePage mode="edit" />)} />
+      <Route path="/roles/:id/clone" element={adminPage(<RolePage mode="clone" />)} />
       <Route path="/workspace" element={session && home !== "/workspace" ? <Navigate to={home} replace /> : workspace} />
       <Route path="*" element={<Navigate to={session ? home : "/login"} replace />} />
     </Routes>

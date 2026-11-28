@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { z } from "zod";
 import { api, ApiError } from "./api";
 
@@ -9,6 +9,9 @@ type Scope = "ASSIGNED_BRANCH" | "SELECTED_BRANCHES" | "ALL_BRANCHES";
 type Role = {
   id: string; name: string; description: string; status: "ACTIVE" | "INACTIVE";
   branchScope: Scope; isProtected: boolean; userCount: number; createdAt: string; revision: number;
+};
+type Detail = Role & {
+  selectedBranchIds: string[]; approvalLevel: number; approvalLimit: string | null; permissions: Permission[];
 };
 type Pagination = { page: number; limit: number; total: number; totalPages: number };
 type Page<T> = { items: T[]; pagination: Pagination };
@@ -135,11 +138,15 @@ export function RoleList() {
                 <td className="px-5 py-4"><span className={role.status === "ACTIVE" ? "text-green-800" : "text-slate-600"}>{role.status === "ACTIVE" ? "Active" : "Inactive"}</span></td>
                 <td className="px-5 py-4">{new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(role.createdAt))}</td>
                 <td className="px-5 py-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                  <Link className={secondary} to={`/roles/${role.id}`} aria-label={`View ${role.name}`}>View</Link>
+                  {!role.isProtected && <Link className={secondary} to={`/roles/${role.id}/edit`} aria-label={`Edit ${role.name}`}>Edit</Link>}
                   {role.isProtected ? <span className="text-slate-600">Protected</span>
                     : <button className={secondary} disabled={updating} onClick={() => void updateStatus(role)}
                         aria-label={`${role.status === "ACTIVE" ? "Deactivate" : "Activate"} ${role.name}`}>
                       {role.status === "ACTIVE" ? "Deactivate" : "Activate"}
                     </button>}
+                  </div>
                 </td>
               </tr>)}</tbody>
             </table></div>}
@@ -176,17 +183,18 @@ async function branchOptions(signal: AbortSignal) {
   return branches;
 }
 
-export function CreateRole() {
+export function RoleForm({ role }: { role?: Detail }) {
   const navigate = useNavigate();
   const [catalogue, setCatalogue] = useState<Permission[]>();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [optionsError, setOptionsError] = useState("");
   const [error, setError] = useState("");
-  const [grants, setGrants] = useState<Record<string, string[]>>({});
-  const [branchIds, setBranchIds] = useState<string[]>([]);
+  const [grants, setGrants] = useState<Record<string, string[]>>(() => Object.fromEntries(role?.permissions.map(({ module, actions }) => [module, actions]) ?? []));
+  const [branchIds, setBranchIds] = useState<string[]>(role?.selectedBranchIds ?? []);
   const { register, handleSubmit, watch, formState: { errors, isSubmitting } } = useForm<z.infer<typeof roleForm>>({
     resolver: zodResolver(roleForm), defaultValues: {
-      name: "", description: "", status: "ACTIVE", branchScope: "ASSIGNED_BRANCH", approvalLevel: "0", approvalLimit: "",
+      name: role?.name ?? "", description: role?.description ?? "", status: role?.status ?? "ACTIVE",
+      branchScope: role?.branchScope ?? "ASSIGNED_BRANCH", approvalLevel: String(role?.approvalLevel ?? 0), approvalLimit: role?.approvalLimit ?? "",
     },
   });
   const scope = watch("branchScope");
@@ -199,7 +207,7 @@ export function CreateRole() {
   }, []);
 
   return <>
-    <h1 className="mt-2 text-3xl font-bold tracking-tight">Create role</h1>
+    <h1 className="mt-2 text-3xl font-bold tracking-tight">{role ? "Edit role" : "Create role"}</h1>
     <form noValidate className="mt-6 space-y-5" onSubmit={handleSubmit(async values => {
       setError("");
       const permissions = Object.entries(grants).filter(([, selected]) => selected.length)
@@ -209,13 +217,14 @@ export function CreateRole() {
         setError("Select at least one branch."); return;
       }
       try {
-        const { role } = await api<{ role: Role }>("/roles", {
-          method: "POST", body: JSON.stringify({
-            ...values, approvalLevel: Number(values.approvalLevel), approvalLimit: values.approvalLimit || null, permissions,
+        const { role: saved } = await api<{ role: Role }>(role ? `/roles/${role.id}` : "/roles", {
+          method: role ? "PUT" : "POST", body: JSON.stringify({
+            ...values, ...(role && { expectedRevision: role.revision }), approvalLevel: Number(values.approvalLevel), approvalLimit: values.approvalLimit || null, permissions,
             selectedBranchIds: values.branchScope === "SELECTED_BRANCHES" ? branchIds : [],
           }),
         });
-        navigate("/roles", { replace: true, state: { createdName: role.name } });
+        if (role) navigate(`/roles/${saved.id}`, { replace: true, state: { message: "Role updated." } });
+        else navigate("/roles", { replace: true, state: { createdName: saved.name } });
       } catch (reason) { setError(errorMessage(reason)); }
     })}>
       <section className={panel + " p-5 sm:p-6"}>
@@ -290,8 +299,106 @@ export function CreateRole() {
       </section>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       <div className="flex justify-end gap-3">
-        <Link className={secondary} to="/roles">Cancel</Link>
+        <Link className={secondary} to={role ? `/roles/${role.id}` : "/roles"}>Cancel</Link>
         <button className={primary} disabled={isSubmitting || !catalogue}>{isSubmitting ? "Saving…" : "Save role"}</button>
+      </div>
+    </form>
+  </>;
+}
+
+export function RolePage({ mode }: { mode: "view" | "edit" | "clone" }) {
+  const { id } = useParams();
+  const [loaded, setLoaded] = useState<{ id: string; role: Detail }>();
+  const [failure, setFailure] = useState<{ id: string; message: string }>();
+  useEffect(() => {
+    if (!id) return;
+    const controller = new AbortController();
+    api<{ role: Detail }>(`/roles/${id}`, { signal: controller.signal })
+      .then(({ role }) => { if (!controller.signal.aborted) setLoaded({ id, role }); })
+      .catch(error => { if (!controller.signal.aborted) setFailure({ id, message: errorMessage(error) }); });
+    return () => controller.abort();
+  }, [id, mode]);
+
+  if (failure && failure.id === id) return <p className="mt-4 text-red-700" role="alert">{failure.message}</p>;
+  if (!loaded || loaded.id !== id) return <p className="mt-4" role="status">Loading role…</p>;
+  const { role } = loaded;
+  if (mode === "edit" && !role.isProtected) return <RoleForm key={role.id + ":" + role.revision} role={role} />;
+  if (mode === "clone") return <CloneRole key={role.id + ":" + role.revision} role={role} />;
+  return <RoleDetails role={role} />;
+}
+
+function RoleDetails({ role }: { role: Detail }) {
+  const location = useLocation();
+  const [branches, setBranches] = useState<Branch[]>([]);
+  useEffect(() => {
+    if (!role.selectedBranchIds.length) return;
+    const controller = new AbortController();
+    branchOptions(controller.signal).then(setBranches).catch(() => {});
+    return () => controller.abort();
+  }, [role.selectedBranchIds]);
+  const branchNames = role.selectedBranchIds.map(id => branches.find(branch => branch.id === id)?.name ?? id);
+  return <>
+    <Link className="mt-3 inline-block text-sm font-semibold text-action" to="/roles">All roles</Link>
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
+      <h1 className="text-3xl font-bold tracking-tight">{role.name}</h1>
+      <div className="flex gap-3">
+        <Link className={secondary} to={`/roles/${role.id}/clone`}>Clone role</Link>
+        {!role.isProtected && <Link className={primary} to={`/roles/${role.id}/edit`}>Edit role</Link>}
+      </div>
+    </div>
+    {typeof location.state?.message === "string" &&
+      <p role="status" className="mt-5 rounded-lg bg-green-50 p-3 text-green-800">{location.state.message}</p>}
+    <section className={panel + " mt-6 p-6"}>
+      <h2 className="text-lg font-semibold">Role information</h2>
+      {role.description && <p className="mt-2 break-words text-slate-600">{role.description}</p>}
+      <dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div><dt className="text-sm text-slate-600">Status</dt><dd>{role.status === "ACTIVE" ? "Active" : "Inactive"}{role.isProtected && " · Protected"}</dd></div>
+        <div><dt className="text-sm text-slate-600">Users assigned</dt><dd>{role.userCount}</dd></div>
+        <div><dt className="text-sm text-slate-600">Branch scope</dt><dd>{scopes[role.branchScope]}{branchNames.length > 0 && <p>{branchNames.join(", ")}</p>}</dd></div>
+        <div><dt className="text-sm text-slate-600">Approval level</dt><dd>{role.approvalLevel}</dd></div>
+        <div><dt className="text-sm text-slate-600">Approval limit (INR)</dt><dd>{role.approvalLimit ?? "Unset"}</dd></div>
+      </dl>
+    </section>
+    <section className={panel + " mt-5 p-6"}>
+      <h2 className="text-lg font-semibold">Granted permissions</h2>
+      <dl className="mt-4 grid gap-4 sm:grid-cols-2">
+        {role.permissions.map(({ module, actions }) => <div key={module}>
+          <dt className="font-semibold">{modules[module] ?? module}</dt>
+          <dd className="capitalize text-slate-600">{actions.map(action => action.toLowerCase()).join(", ")}</dd>
+        </div>)}
+      </dl>
+    </section>
+  </>;
+}
+
+function CloneRole({ role }: { role: Detail }) {
+  const navigate = useNavigate();
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return <>
+    <h1 className="mt-2 text-3xl font-bold tracking-tight">Clone role</h1>
+    <form className={panel + " mt-6 max-w-xl space-y-5 p-6"} onSubmit={async event => {
+      event.preventDefault();
+      setError("");
+      if (!name.trim()) { setError("Enter a new role name."); return; }
+      setBusy(true);
+      try {
+        const { role: saved } = await api<{ role: Detail }>(`/roles/${role.id}/clone`, {
+          method: "POST", body: JSON.stringify({ name: name.trim(), expectedRevision: role.revision }),
+        });
+        navigate(`/roles/${saved.id}`, { replace: true, state: { message: "Role cloned." } });
+      } catch (reason) { setError(errorMessage(reason)); }
+      finally { setBusy(false); }
+    }}>
+      <p className="text-slate-600">Copy the permissions and settings from <strong>{role.name}</strong>. The new role starts inactive with zero assigned users.</p>
+      <label className="block text-sm font-semibold">New role name
+        <input className={field + " mt-1"} value={name} maxLength={100} onChange={event => setName(event.target.value)} />
+      </label>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      <div className="flex justify-end gap-3">
+        <Link className={secondary} to={`/roles/${role.id}`}>Cancel</Link>
+        <button className={primary} disabled={busy}>{busy ? "Cloning…" : "Clone role"}</button>
       </div>
     </form>
   </>;
