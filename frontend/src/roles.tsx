@@ -3,12 +3,12 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { z } from "zod";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 
 type Scope = "ASSIGNED_BRANCH" | "SELECTED_BRANCHES" | "ALL_BRANCHES";
 type Role = {
   id: string; name: string; description: string; status: "ACTIVE" | "INACTIVE";
-  branchScope: Scope; isProtected: boolean; userCount: number; createdAt: string;
+  branchScope: Scope; isProtected: boolean; userCount: number; createdAt: string; revision: number;
 };
 type Pagination = { page: number; limit: number; total: number; totalPages: number };
 type Page<T> = { items: T[]; pagination: Pagination };
@@ -41,6 +41,10 @@ export function RoleList() {
   const [page, setPage] = useState(1);
   const [result, setResult] = useState<Page<Role>>();
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [updating, setUpdating] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     setResult(undefined);
@@ -53,15 +57,40 @@ export function RoleList() {
       if (!controller.signal.aborted) setError(errorMessage(reason));
     });
     return () => controller.abort();
-  }, [search, status, scope, sort, page]);
+  }, [search, status, scope, sort, page, refresh]);
+
+  async function updateStatus(role: Role) {
+    const next = role.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+    if (next === "INACTIVE" && !window.confirm(`Deactivate “${role.name}”? Employees assigned to this role will lose access until it is activated again.`)) return;
+
+    setUpdating(true);
+    setActionError("");
+    setFeedback("");
+    try {
+      await api(`/roles/${role.id}/status`, {
+        method: "PATCH", body: JSON.stringify({ status: next, expectedRevision: role.revision }),
+      });
+      setFeedback(`Role “${role.name}” ${next === "ACTIVE" ? "activated" : "deactivated"}.`);
+      setPage(1);
+      setRefresh(value => value + 1);
+    } catch (reason) {
+      setActionError(errorMessage(reason));
+      if (reason instanceof ApiError && (reason.status === 409 || reason.status === 404)) setRefresh(value => value + 1);
+    } finally {
+      setUpdating(false);
+    }
+  }
 
   return <>
     <div className="mt-2 flex flex-wrap items-center justify-between gap-4">
       <h1 className="text-3xl font-bold tracking-tight">Roles &amp; Permissions</h1>
       <Link className={primary} to="/roles/new">Create role</Link>
     </div>
-    {typeof location.state?.createdName === "string" &&
-      <p role="status" className="mt-5 rounded-lg bg-green-50 p-3 text-green-800">Role “{location.state.createdName}” created.</p>}
+    {actionError && <p role="alert" className="mt-5 rounded-lg bg-red-50 p-3 text-red-800">{actionError}</p>}
+    {(feedback || typeof location.state?.createdName === "string") &&
+      <p role="status" className="mt-5 rounded-lg bg-green-50 p-3 text-green-800">
+        {feedback || `Role “${location.state.createdName}” created.`}
+      </p>}
     <section className={panel + " mt-6 overflow-hidden"} aria-label="Roles">
       <div className="grid gap-3 border-b border-slate-200 p-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr]">
         <label className="text-sm font-semibold">Search roles
@@ -94,7 +123,7 @@ export function RoleList() {
               <thead className="bg-slate-50 text-slate-600"><tr>
                 <th scope="col" className="px-5 py-3">Role name</th><th scope="col" className="px-5 py-3">Branch scope</th>
                 <th scope="col" className="px-5 py-3">Users assigned</th><th scope="col" className="px-5 py-3">Status</th>
-                <th scope="col" className="px-5 py-3">Created</th>
+                <th scope="col" className="px-5 py-3">Created</th><th scope="col" className="px-5 py-3">Actions</th>
               </tr></thead>
               <tbody className="divide-y divide-slate-100">{result.items.map(role => <tr key={role.id}>
                 <td className="px-5 py-4">
@@ -105,6 +134,13 @@ export function RoleList() {
                 <td className="px-5 py-4">{role.userCount}</td>
                 <td className="px-5 py-4"><span className={role.status === "ACTIVE" ? "text-green-800" : "text-slate-600"}>{role.status === "ACTIVE" ? "Active" : "Inactive"}</span></td>
                 <td className="px-5 py-4">{new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(new Date(role.createdAt))}</td>
+                <td className="px-5 py-4">
+                  {role.isProtected ? <span className="text-slate-600">Protected</span>
+                    : <button className={secondary} disabled={updating} onClick={() => void updateStatus(role)}
+                        aria-label={`${role.status === "ACTIVE" ? "Deactivate" : "Activate"} ${role.name}`}>
+                      {role.status === "ACTIVE" ? "Deactivate" : "Activate"}
+                    </button>}
+                </td>
               </tr>)}</tbody>
             </table></div>}
       {result && result.pagination.totalPages > 1 && <div className="flex items-center justify-between border-t border-slate-200 px-5 py-3">

@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import type { PipelineStage, Types } from "mongoose";
 import { Router } from "express";
 import { z } from "zod";
-import { AuditLog, Branch, Notification, Permission, Role, RolePermission } from "../../config/database.js";
+import { AuditLog, Branch, Notification, Permission, Role, RolePermission, User } from "../../config/database.js";
 import { originPolicy, requireAdmin, respondError } from "../auth/routes.js";
 import { createRole, listRoles, pagination, validGrants } from "./validation.js";
 
@@ -149,6 +149,67 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
       }
       throw error;
     }
+  });
+
+  router.patch("/roles/:id/status", ...adminOnly, async (request, response) => {
+    const id = z.string().regex(/^[a-f0-9]{24}$/i).safeParse(request.params.id);
+    const input = z.object({
+      status: z.enum(["ACTIVE", "INACTIVE"]),
+      expectedRevision: z.number().int().min(0),
+    }).strict().safeParse(request.body);
+    if (!id.success || !input.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid role ID, status and revision.");
+
+    const actor: { id: string; name: string; email: string } = response.locals.actor;
+    const requestId = String(response.getHeader("X-Request-Id"));
+    const { status, expectedRevision } = input.data;
+    const result = await mongoose.connection.transaction(async session => {
+      const current = await Role.findById(id.data).session(session);
+      if (!current) return "ROLE_NOT_FOUND";
+      if (current.systemKey === "SYSTEM_ADMIN") return "PROTECTED_ROLE";
+      if (current.revision !== expectedRevision) return "REVISION_CONFLICT";
+
+      const changed = current.status !== status;
+      const role = changed ? await Role.findOneAndUpdate(
+        { _id: current._id, revision: expectedRevision, systemKey: null },
+        { $set: { status }, $inc: { revision: 1, assignmentFence: 1 } },
+        { new: true, session, runValidators: true },
+      ) : current;
+      if (!role) return "REVISION_CONFLICT";
+
+      const mappings = await RolePermission.find({ roleId: role._id }).session(session);
+      const grants = await Permission.find({ _id: { $in: mappings.map(mapping => mapping.permissionId) } }).session(session);
+      if (grants.length !== mappings.length) throw new Error("Invalid permission references.");
+      const byModule = new Map<string, string[]>();
+      for (const { module, action } of grants) {
+        const actions = byModule.get(module) ?? [];
+        actions.push(action);
+        byModule.set(module, actions);
+      }
+      const userCount = await User.countDocuments({ roleId: role._id }).session(session);
+      const detail = {
+        ...serializeRole(role), userCount,
+        permissions: Array.from(byModule, ([module, actions]) => ({ module, actions })),
+      };
+
+      if (changed) {
+        const eventType = status === "ACTIVE" ? "ROLE_ACTIVATED" : "ROLE_DEACTIVATED";
+        await AuditLog.create([{
+          actorId: actor.id, actorSnapshot: actor, targetType: "ROLE", targetId: role._id, eventType, requestId,
+          before: { status: current.status, revision: current.revision },
+          after: { status: role.status, revision: role.revision },
+        }], { session });
+        await Notification.create([{
+          actorId: actor.id, targetRoleId: role._id, eventType, requestId,
+          message: `Role "${role.name}" was ${status === "ACTIVE" ? "activated" : "deactivated"}.`,
+        }], { session });
+      }
+      return detail;
+    }, { readConcern: { level: "snapshot" }, readPreference: "primary", writeConcern: { w: "majority" } });
+
+    if (result === "ROLE_NOT_FOUND") return respondError(response, 404, result, "This role no longer exists.");
+    if (result === "PROTECTED_ROLE") return respondError(response, 409, result, "The System Administrator role is protected.");
+    if (result === "REVISION_CONFLICT") return respondError(response, 409, result, "This role changed. Review its current status and try again.");
+    return response.json({ success: true, role: result });
   });
 
   return router;
