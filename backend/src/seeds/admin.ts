@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { permissionCatalogue } from "../authorization/catalogue.js";
-import { connectDatabase, Permission, Role, RolePermission, SystemGuard, User } from "../config/database.js";
+import { connectDatabase, migrateRolePermissions, Permission, Role, SystemGuard, User } from "../config/database.js";
 
 const credentials = z.object({
   ADMIN_EMAIL: z.string().trim().toLowerCase().email().max(254),
@@ -15,7 +15,8 @@ const passwordHash = await bcrypt.hash(password, 12);
 
 try {
   await connectDatabase();
-  await Promise.all([Permission.init(), Role.init(), RolePermission.init(), SystemGuard.init(), User.init()]);
+  await migrateRolePermissions();
+  await Promise.all([Permission.init(), Role.init(), SystemGuard.init(), User.init()]);
   await mongoose.connection.transaction(async session => {
     const role = await Role.findOneAndUpdate(
       { systemKey: "SYSTEM_ADMIN" },
@@ -23,18 +24,17 @@ try {
       { new: true, upsert: true, session },
     );
 
+    const permissionIds: mongoose.Types.ObjectId[] = [];
     for (const [module, actions] of Object.entries(permissionCatalogue)) {
       for (const action of actions) {
         const permission = await Permission.findOneAndUpdate(
           { module, action }, { $setOnInsert: { module, action } }, { new: true, upsert: true, session },
         );
-        await RolePermission.updateOne(
-          { roleId: role.id, permissionId: permission.id },
-          { $setOnInsert: { roleId: role.id, permissionId: permission.id } },
-          { upsert: true, session },
-        );
+        permissionIds.push(permission._id);
       }
     }
+
+    await Role.updateOne({ _id: role._id }, { $addToSet: { permissionIds: { $each: permissionIds } } }, { session });
 
     await SystemGuard.updateOne({ _id: "ADMIN_INVARIANT" }, { $setOnInsert: { revision: 0 } }, { upsert: true, session });
     const existing = await User.findOne({ email }).session(session);

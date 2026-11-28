@@ -12,6 +12,7 @@ const roleSchema = new Schema({
   status: { type: String, enum: statuses, required: true, default: "ACTIVE" },
   branchScope: { type: String, enum: scopes, required: true, default: "ASSIGNED_BRANCH" },
   selectedBranchIds: [Schema.Types.ObjectId],
+  permissionIds: [Schema.Types.ObjectId],
   approvalLevel: { type: Number, required: true, default: 0, min: 0, validate: Number.isSafeInteger },
   approvalLimit: { type: Schema.Types.Decimal128, default: null },
   revision: { type: Number, default: 0 },
@@ -37,16 +38,18 @@ const permissionSchema = new Schema({
 }, { timestamps: true, collection: "permissions" });
 permissionSchema.index({ module: 1, action: 1 }, { unique: true });
 
-const grantSchema = new Schema({
-  roleId: { type: Schema.Types.ObjectId, required: true },
-  permissionId: { type: Schema.Types.ObjectId, required: true },
-}, { timestamps: { createdAt: true, updatedAt: false }, collection: "role_permissions" });
-grantSchema.index({ roleId: 1, permissionId: 1 }, { unique: true });
-
 export const Role = mongoose.model("Role", roleSchema);
 export const User = mongoose.model("User", userSchema);
 export const Permission = mongoose.model("Permission", permissionSchema);
-export const RolePermission = mongoose.model("RolePermission", grantSchema);
+
+export async function migrateRolePermissions() {
+  const unmigrated = { permissionIds: { $exists: false } } as const;
+  const legacyGrants = mongoose.connection.collection("role_permissions");
+  for await (const role of Role.find(unmigrated).select("_id").lean().cursor()) {
+    const permissionIds = await legacyGrants.distinct("permissionId", { roleId: role._id });
+    await Role.updateOne({ _id: role._id, ...unmigrated }, { $set: { permissionIds } }, { timestamps: false });
+  }
+}
 export const SystemGuard = mongoose.model("SystemGuard", new Schema({
   _id: String,
   revision: { type: Number, required: true },

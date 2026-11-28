@@ -3,6 +3,8 @@ Version 0.1 | Discussion draft | 28 November 2026
 
 Sources: interviewer PDD §15–18, §23–29 and Enterprise Recommendation; agreed `requirements.md` and `system-design.md`. The PDD specifies roles, permissions, role_permissions and a single user roleId. Other collections, fields, indexes, constraints and demo policies are implementation proposals. The supporting ERP modules are not full implementations of their separate PDDs.
 
+> **Implementation update:** Each `roles` document stores its grants in a `permissionIds` array. The legacy `role_permissions` collection is a migration source. Startup and seeding copy grants into roles missing the array and retain the old rows for reference. Diagrams and examples that use grant documents describe the original design.
+
 ## 1. Storage conventions
 
 - MongoDB with Mongoose and TypeScript; replica set (e.g. Atlas or local replica set) required for multi-document transactions. Use explicit collection names and create indexes before accepting traffic.
@@ -75,7 +77,7 @@ Unique compound index (module, action). Catalogue is developer-seeded and read-o
 
 Module access is derived from at least one granted action; VIEW is not implied. No separate module access collection. PDD examples are not fixed role presets.
 
-### 3.3 role_permissions
+### 3.3 Legacy role_permissions
 
 | Field | Type | Constraint / purpose |
 |---|---|---|

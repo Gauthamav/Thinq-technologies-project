@@ -21,6 +21,10 @@ npm start
 
 From another terminal run `npm run dev`, then open [the login screen](http://localhost:5173). Sign in with the seeded administrator credentials from your local environment file. Re-running the seed keeps the existing administrator and password. Use `docker compose stop` to stop MongoDB while keeping its data.
 
+## Inspect role permissions in Compass
+
+Open the `roles` collection and expand a role's `permissionIds` array. Each ID references a document in `permissions`. Startup and seeding backfill existing roles from the legacy `role_permissions` collection. Existing legacy documents are retained for reference. The app reads and writes the array on the role.
+
 ## Project references
 
 - [Requirements](docs/requirements.md)
