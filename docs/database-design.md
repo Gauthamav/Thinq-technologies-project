@@ -3,7 +3,7 @@ Version 0.1 | Discussion draft | 28 November 2026
 
 Sources: interviewer PDD §15–18, §23–29 and Enterprise Recommendation; agreed `requirements.md` and `system-design.md`. The PDD specifies roles, permissions, role_permissions and a single user roleId. Other collections, fields, indexes, constraints and demo policies are implementation proposals. The supporting ERP modules are not full implementations of their separate PDDs.
 
-> **Implementation update:** Each `roles` document stores its grants in a `permissionIds` array. The legacy `role_permissions` collection is a migration source. Startup and seeding copy grants into roles missing the array and retain the old rows for reference. Diagrams and examples that use grant documents describe the original design.
+> **Implementation update:** The `role_permissions` collection stores one document per role with a `permissionIds` array. Migration replaces the original per-permission rows and removes the intermediate arrays from `roles`, after validating all references.
 
 ## 1. Storage conventions
 
@@ -19,8 +19,8 @@ Sources: interviewer PDD §15–18, §23–29 and Enterprise Recommendation; agr
 erDiagram
     ROLES ||--o{ USERS : assigned_to
     BRANCHES o|--o{ USERS : assigned_branch
-    ROLES ||--o{ ROLE_PERMISSIONS : grants
-    PERMISSIONS ||--o{ ROLE_PERMISSIONS : references
+    ROLES ||--|| ROLE_PERMISSIONS : grants
+    PERMISSIONS }o--o{ ROLE_PERMISSIONS : references
     BRANCHES ||--o{ CUSTOMERS : contains
     BRANCHES ||--o{ LOANS : contains
     CUSTOMERS ||--o{ LOANS : applicant
@@ -77,16 +77,17 @@ Unique compound index (module, action). Catalogue is developer-seeded and read-o
 
 Module access is derived from at least one granted action; VIEW is not implied. No separate module access collection. PDD examples are not fixed role presets.
 
-### 3.3 Legacy role_permissions
+### 3.3 role_permissions
 
 | Field | Type | Constraint / purpose |
 |---|---|---|
 | _id | ObjectId | Primary key |
 | roleId | ObjectId | Required reference to roles |
-| permissionId | ObjectId | Required reference to permissions |
-| createdAt | Date | Grant creation timestamp |
+| permissionIds | ObjectId[] | Distinct references to permissions granted to this role |
+| createdAt, updatedAt | Date | Timestamps |
 
-Unique compound index (roleId, permissionId); optional reverse index (permissionId, roleId) for reverse lookups. One document per granted pair. Absence of grant means denied. No denied rows or duplicate permission list in roles/users. Resolve grants through roleId; convert catalogue references into grouped module/actions for API. Role create, update, clone and permission replacement are transactional, including minimum-one-grant validation, audit and notifications. Do not remove a catalogue permission in v1.
+A unique index on `roleId` ensures one grant document per role. The API resolves the array into grouped module actions. Role creation, editing and cloning save grants, audit events and notifications in the same transaction.
+
 
 ## 4. Supporting collections
 

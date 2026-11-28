@@ -8,7 +8,7 @@ import { z } from "zod";
 import { allowedBranchIds, canAdminister } from "../../authorization/policy.js";
 import { permissionCatalogue } from "../../authorization/catalogue.js";
 import type { Grant } from "../../authorization/catalogue.js";
-import { Permission, Role, User } from "../../config/database.js";
+import { Permission, Role, RolePermission, User } from "../../config/database.js";
 
 const login = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
@@ -33,8 +33,10 @@ async function resolveSession(userId: string, expectedPasswordHash?: string) {
     if (user.status !== "ACTIVE") return { denied: "ACCOUNT_INACTIVE" } as const;
     const role = await Role.findById(user.roleId).session(session);
     if (!role || role.status !== "ACTIVE") return { denied: "ROLE_INACTIVE" } as const;
-    const catalogue = await Permission.find({ _id: { $in: role.permissionIds } }).session(session);
-    if (catalogue.length !== role.permissionIds.length) throw new Error("Invalid permission references.");
+    const grantsRecord = await RolePermission.findOne({ roleId: role._id }).session(session);
+    if (!grantsRecord) throw new Error("Role permissions were not found.");
+    const catalogue = await Permission.find({ _id: { $in: grantsRecord.permissionIds } }).session(session);
+    if (catalogue.length !== grantsRecord.permissionIds.length) throw new Error("Invalid permission references.");
     const grants: Grant[] = catalogue.map(({ module, action }) => {
       const actions: readonly string[] = permissionCatalogue[module as keyof typeof permissionCatalogue];
       if (!Object.hasOwn(permissionCatalogue, module) || !actions?.includes(action)) throw new Error("Invalid permission pair.");

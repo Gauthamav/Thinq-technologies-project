@@ -3,7 +3,7 @@ import type { ClientSession, PipelineStage, Types } from "mongoose";
 import { Router } from "express";
 import type { Response } from "express";
 import { z } from "zod";
-import { AuditLog, Branch, Notification, Permission, Role, User } from "../../config/database.js";
+import { AuditLog, Branch, Notification, Permission, Role, RolePermission, User } from "../../config/database.js";
 import { originPolicy, requireAdmin, respondError } from "../auth/routes.js";
 import { cloneRole, createRole, editRole, listRoles, pagination, replaceGrants, validGrants } from "./validation.js";
 
@@ -15,7 +15,6 @@ type RoleRecord = {
   systemKey?: string | null;
   branchScope: string;
   selectedBranchIds: Types.ObjectId[];
-  permissionIds: Types.ObjectId[];
   approvalLevel: number;
   approvalLimit?: Types.Decimal128 | null;
   revision: number;
@@ -44,9 +43,10 @@ const transactionOptions = {
 } as const;
 
 async function roleDetail(role: RoleRecord, session: ClientSession) {
-  const grants = await Permission.find({ _id: { $in: role.permissionIds } })
+  const permissionRecord = await RolePermission.findOne({ roleId: role._id }).session(session).orFail();
+  const grants = await Permission.find({ _id: { $in: permissionRecord.permissionIds } })
     .sort({ module: 1, action: 1 }).session(session);
-  if (grants.length !== role.permissionIds.length) throw new Error("Invalid permission references.");
+  if (grants.length !== permissionRecord.permissionIds.length) throw new Error("Invalid permission references.");
   const byModule = new Map<string, string[]>();
   for (const { module, action } of grants) {
     const actions = byModule.get(module) ?? [];
@@ -210,9 +210,9 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
         if (!catalogue) return "PERMISSION_NOT_FOUND";
         const [saved] = await Role.create([{
           ...fields, nameKey: fields.name.toLowerCase(), createdBy: actor.id,
-          permissionIds: catalogue.map(permission => permission._id),
           approvalLimit: approvalLimit === null ? null : mongoose.Types.Decimal128.fromString(approvalLimit),
         }], { session });
+        await RolePermission.create([{ roleId: saved._id, permissionIds: catalogue.map(permission => permission._id) }], { session });
         const detail = { ...serializeRole(saved), permissions };
         await AuditLog.create([{
           actorId: actor.id, actorSnapshot: actor, targetType: "ROLE", targetId: saved._id,
@@ -274,19 +274,22 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
         const saved = await Role.findOneAndUpdate(
           { _id: current._id, revision: data.expectedRevision, systemKey: null },
           {
-            $set: {
-              ...(grantsChanged && { permissionIds: catalogue.map(permission => permission._id) }),
-              ...(fields && {
+            ...(fields && { $set: {
                 name: fields.name, nameKey: fields.name.toLowerCase(), description: fields.description,
                 branchScope: fields.branchScope, selectedBranchIds: fields.selectedBranchIds, approvalLevel: fields.approvalLevel,
                 approvalLimit: fields.approvalLimit === null ? null : mongoose.Types.Decimal128.fromString(fields.approvalLimit),
                 status: fields.status,
-              }),
-            },
+            } }),
             $inc: { revision: 1, ...(statusChanged && { assignmentFence: 1 }) },
           }, { new: true, runValidators: true, session },
         );
         if (!saved) return "REVISION_CONFLICT";
+        if (grantsChanged) {
+          const result = await RolePermission.updateOne({ roleId: saved._id }, {
+            $set: { permissionIds: catalogue.map(permission => permission._id) },
+          }, { session });
+          if (result.matchedCount !== 1) throw new Error("Role permissions were not found.");
+        }
         const detail = await roleDetail(saved, session);
         if (fields) {
           await recordAudit(context, "ROLE_UPDATED", detail, session, before);
@@ -347,9 +350,10 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
         const [saved] = await Role.create([{
           name, nameKey: name.toLowerCase(), description: description ?? source.description, status,
           branchScope: source.branchScope, selectedBranchIds: source.selectedBranchIds,
-          permissionIds: source.permissionIds,
           approvalLevel: source.approvalLevel, approvalLimit: source.approvalLimit, createdBy: context.actor.id,
         }], { session });
+        const sourceGrants = await RolePermission.findOne({ roleId: source._id }).session(session).orFail();
+        await RolePermission.create([{ roleId: saved._id, permissionIds: sourceGrants.permissionIds }], { session });
         const detail = { ...serializeRole(saved), permissions: sourceDetail.permissions };
         await recordAudit(context, "ROLE_CLONED", detail, session, sourceDetail);
         await recordAudit(context, "ROLE_CREATED", detail, session);

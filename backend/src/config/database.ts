@@ -12,7 +12,6 @@ const roleSchema = new Schema({
   status: { type: String, enum: statuses, required: true, default: "ACTIVE" },
   branchScope: { type: String, enum: scopes, required: true, default: "ASSIGNED_BRANCH" },
   selectedBranchIds: [Schema.Types.ObjectId],
-  permissionIds: [Schema.Types.ObjectId],
   approvalLevel: { type: Number, required: true, default: 0, min: 0, validate: Number.isSafeInteger },
   approvalLimit: { type: Schema.Types.Decimal128, default: null },
   revision: { type: Number, default: 0 },
@@ -42,14 +41,60 @@ export const Role = mongoose.model("Role", roleSchema);
 export const User = mongoose.model("User", userSchema);
 export const Permission = mongoose.model("Permission", permissionSchema);
 
+const grantSchema = new Schema({
+  roleId: { type: Schema.Types.ObjectId, required: true, unique: true },
+  permissionIds: { type: [Schema.Types.ObjectId], required: true },
+}, { collection: "role_permissions", timestamps: true, autoIndex: false });
+export const RolePermission = mongoose.model("RolePermission", grantSchema);
+
 export async function migrateRolePermissions() {
-  const unmigrated = { permissionIds: { $exists: false } } as const;
-  const legacyGrants = mongoose.connection.collection("role_permissions");
-  for await (const role of Role.find(unmigrated).select("_id").lean().cursor()) {
-    const permissionIds = await legacyGrants.distinct("permissionId", { roleId: role._id });
-    await Role.updateOne({ _id: role._id, ...unmigrated }, { $set: { permissionIds } }, { timestamps: false });
-  }
+  const db = mongoose.connection.db!;
+  const grants = db.collection<{
+    roleId: mongoose.Types.ObjectId;
+    permissionId?: mongoose.Types.ObjectId;
+    permissionIds?: mongoose.Types.ObjectId[];
+  }>("role_permissions");
+  const roles = db.collection<{ _id: mongoose.Types.ObjectId; permissionIds?: mongoose.Types.ObjectId[] }>("roles");
+
+  await mongoose.connection.transaction(async session => {
+    const legacy = await grants.find({ permissionId: { $exists: true } }, { session }).toArray();
+    const embedded = await roles.find({ permissionIds: { $exists: true } }, { session, projection: { permissionIds: 1 } }).toArray();
+    if (!legacy.length && !embedded.length) return;
+
+    const grouped = new Map<string, { roleId: mongoose.Types.ObjectId; permissionIds: Map<string, mongoose.Types.ObjectId> }>();
+    for (const row of legacy) {
+      if (!row.permissionId) throw new Error("Invalid legacy permission reference.");
+      const key = String(row.roleId);
+      const entry = grouped.get(key) ?? { roleId: row.roleId, permissionIds: new Map() };
+      entry.permissionIds.set(String(row.permissionId), row.permissionId);
+      grouped.set(key, entry);
+    }
+    // The previously deployed version writes the embedded array, so it takes precedence over legacy rows.
+    for (const role of embedded) {
+      grouped.set(String(role._id), {
+        roleId: role._id, permissionIds: new Map(role.permissionIds!.map(id => [String(id), id])),
+      });
+    }
+
+    const existingRoleIds = await roles.distinct("_id", { _id: { $in: [...grouped.values()].map(row => row.roleId) } }, { session });
+    const rows = existingRoleIds.map(roleId => ({
+      roleId, permissionIds: [...grouped.get(String(roleId))!.permissionIds.values()],
+    }));
+    const permissionIds = [...new Map(rows.flatMap(row => row.permissionIds.map(id => [String(id), id] as const))).values()];
+    const validPermissions = await Permission.countDocuments({ _id: { $in: permissionIds } }).session(session);
+    if (validPermissions !== permissionIds.length) {
+      throw new Error("Cannot group role permissions with missing permission references.");
+    }
+
+    await grants.deleteMany({ permissionId: { $exists: true } }, { session });
+    for (const row of rows) {
+      await RolePermission.updateOne({ roleId: row.roleId }, { $set: { permissionIds: row.permissionIds } }, { session, upsert: true });
+    }
+    await roles.updateMany({ permissionIds: { $exists: true } }, { $unset: { permissionIds: "" } }, { session });
+  }, { readConcern: { level: "snapshot" }, readPreference: "primary", writeConcern: { w: "majority" } });
+  await grants.createIndex({ roleId: 1 }, { unique: true });
 }
+
 export const SystemGuard = mongoose.model("SystemGuard", new Schema({
   _id: String,
   revision: { type: Number, required: true },

@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { permissionCatalogue } from "../authorization/catalogue.js";
-import { connectDatabase, migrateRolePermissions, Permission, Role, SystemGuard, User } from "../config/database.js";
+import { connectDatabase, migrateRolePermissions, Permission, Role, RolePermission, SystemGuard, User } from "../config/database.js";
 
 const credentials = z.object({
   ADMIN_EMAIL: z.string().trim().toLowerCase().email().max(254),
@@ -34,7 +34,7 @@ try {
       }
     }
 
-    await Role.updateOne({ _id: role._id }, { $addToSet: { permissionIds: { $each: permissionIds } } }, { session });
+    await RolePermission.updateOne({ roleId: role._id }, { $addToSet: { permissionIds: { $each: permissionIds } } }, { session, upsert: true });
 
     await SystemGuard.updateOne({ _id: "ADMIN_INVARIANT" }, { $setOnInsert: { revision: 0 } }, { upsert: true, session });
     const existing = await User.findOne({ email }).session(session);

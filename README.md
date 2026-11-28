@@ -23,7 +23,7 @@ From another terminal run `npm run dev`, then open [the login screen](http://loc
 
 ## Inspect role permissions in Compass
 
-Open the `roles` collection and expand a role's `permissionIds` array. Each ID references a document in `permissions`. Startup and seeding backfill existing roles from the legacy `role_permissions` collection. Existing legacy documents are retained for reference. The app reads and writes the array on the role.
+Open the `role_permissions` collection and expand `permissionIds`. Each role has one grant document, and each ID references a document in `permissions`. Startup and seeding migrate older records to this shape in a transaction.
 
 ## Project references
 
