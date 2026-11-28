@@ -57,3 +57,36 @@ export function connectDatabase() {
   if (!uri) throw new Error("Set MONGODB_URI in backend/.env.");
   return mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
 }
+
+export const Branch = mongoose.model("Branch", new Schema({
+  name: { type: String, required: true, trim: true, maxlength: 100 },
+  code: { type: String, required: true, uppercase: true, trim: true, maxlength: 20, unique: true },
+  status: { type: String, required: true, enum: statuses, default: "ACTIVE" },
+}, { collection: "branches", timestamps: true }));
+
+const auditSchema = new Schema({
+  actorId: { type: Schema.Types.ObjectId, required: true },
+  actorSnapshot: { type: Schema.Types.Mixed, required: true },
+  eventType: { type: String, required: true },
+  targetType: { type: String, required: true },
+  targetId: { type: Schema.Types.ObjectId, required: true },
+  before: { type: Schema.Types.Mixed, default: null },
+  after: { type: Schema.Types.Mixed, required: true },
+  requestId: { type: String, required: true },
+}, { collection: "audit_logs", timestamps: { createdAt: true, updatedAt: false } });
+auditSchema.index({ targetType: 1, targetId: 1, createdAt: -1 });
+auditSchema.index({ actorId: 1, createdAt: -1 });
+auditSchema.index({ eventType: 1, createdAt: -1 });
+auditSchema.index({ createdAt: -1, _id: -1 });
+
+const notificationSchema = new Schema({
+  actorId: { type: Schema.Types.ObjectId, required: true },
+  targetRoleId: { type: Schema.Types.ObjectId, required: true },
+  eventType: { type: String, required: true },
+  message: { type: String, required: true },
+  requestId: { type: String, required: true },
+}, { collection: "notifications", timestamps: { createdAt: true, updatedAt: false } });
+notificationSchema.index({ createdAt: -1, _id: -1 });
+
+export const AuditLog = mongoose.model("AuditLog", auditSchema);
+export const Notification = mongoose.model("Notification", notificationSchema);

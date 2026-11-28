@@ -6,6 +6,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { z } from "zod";
 import { api, ApiError } from "./api";
 import type { Session } from "./api";
+import { CreateRole, RoleList } from "./roles";
 import "./index.css";
 
 const schema = z.object({
@@ -58,7 +59,7 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   );
 }
 
-function Workspace({ session, onLogout }: { session: Session; onLogout: () => void }) {
+function Workspace({ session, onLogout, creating = false }: { session: Session; onLogout: () => void; creating?: boolean }) {
   const [logoutError, setLogoutError] = useState("");
   const [busy, setBusy] = useState(false);
   const admin = session.access.isSystemAdmin;
@@ -88,13 +89,9 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
       <main className="mx-auto max-w-6xl px-6 py-10">
         {logoutError && <p role="alert" className="mb-5 text-red-800">{logoutError}</p>}
         <p className="text-sm font-semibold text-action">{admin ? "Access Control" : session.access.roleName}</p>
-        <h1 className="mt-2 text-3xl font-bold">{admin ? "Roles & Permissions" : "Employee workspace"}</h1>
-        {admin ? (
-          <div className="mt-6 rounded-xl border border-slate-200 bg-white p-6">
-            <h2 className="font-semibold">{session.access.roleName}</h2>
-            <p className="mt-1 text-slate-600">Role management is coming in the next milestone.</p>
-          </div>
-        ) : (
+        {admin ? (creating ? <CreateRole /> : <RoleList />) : (
+          <>
+          <h1 className="mt-2 text-3xl font-bold">Employee workspace</h1>
           <ul className="mt-6 grid gap-4 sm:grid-cols-2">
             {session.access.permissions.map(permission => (
               <li key={permission.module} className="rounded-xl border border-slate-200 bg-white p-5">
@@ -103,6 +100,7 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
               </li>
             ))}
           </ul>
+          </>
         )}
       </main>
     </div>
@@ -141,6 +139,9 @@ function App() {
     <Routes>
       <Route path="/login" element={session ? <Navigate to={home} replace /> : <Login onLogin={setSession} />} />
       <Route path="/roles" element={session && home !== "/roles" ? <Navigate to={home} replace /> : workspace} />
+      <Route path="/roles/new" element={session?.access.isSystemAdmin
+        ? <Workspace session={session} onLogout={() => setSession(null)} creating />
+        : <Navigate to={session ? "/workspace" : "/login"} replace />} />
       <Route path="/workspace" element={session && home !== "/workspace" ? <Navigate to={home} replace /> : workspace} />
       <Route path="*" element={<Navigate to={session ? home : "/login"} replace />} />
     </Routes>

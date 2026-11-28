@@ -31,4 +31,4 @@ From another terminal run `npm run dev`, then open [the login screen](http://loc
 
 ## Implementation status
 
-The local replica set, administrator and 38-permission catalogue seed, login/session/logout API, protected React landing page and authorization policy functions are implemented. The Roles page currently shows the signed-in role. Role and permissions management, branches and employees, audit, reports, notifications, protected demo operations and Postman scenarios are pending.
+The local replica set, administrator and 38-permission catalogue seed, login/session/logout API, protected React landing page and authorization policy functions are implemented. Administrators can list, search, filter, sort and create roles with explicit permissions, branch scope and approval settings. Role creation persists its grants, audit event and notification together. Selected Branches uses existing active branch records. Branch creation, role details and editing, cloning, status changes, employee management, audit and notification views, reports, protected demo operations and Postman scenarios are pending.

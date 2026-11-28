@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import type { ErrorRequestHandler } from "express";
+import { rolesRoutes } from "./modules/roles/routes.js";
 import { authRoutes } from "./modules/auth/routes.js";
 
 export function createApp(config?: { sessionSecret: string; trustedOrigin: string }) {
@@ -14,6 +15,7 @@ export function createApp(config?: { sessionSecret: string; trustedOrigin: strin
 
   if (config) {
     app.use("/api/v1/auth", express.json({ limit: "16kb" }), authRoutes(config.sessionSecret, config.trustedOrigin));
+    app.use("/api/v1", express.json({ limit: "16kb" }), rolesRoutes(config.sessionSecret, config.trustedOrigin));
   }
 
   app.get("/api/v1/health", (_request, response) => {

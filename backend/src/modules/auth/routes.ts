@@ -20,7 +20,7 @@ const audience = "thinq-erp";
 const cookie: CookieOptions = { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/" };
 const dummyHash = bcrypt.hashSync("unused-password-for-timing", 12);
 
-function error(response: Response, status: number, code: string, message: string) {
+export function respondError(response: Response, status: number, code: string, message: string) {
   return response.status(status).json({ success: false, error: { code, message, requestId: response.getHeader("X-Request-Id") } });
 }
 
@@ -81,25 +81,42 @@ function readToken(request: Request, secret: string): string | null {
   return null;
 }
 
-export function authRoutes(secret: string, trustedOrigin: string) {
-  const router = Router();
-  router.use((request, response, next) => {
+export function originPolicy(trustedOrigin: string): import("express").RequestHandler {
+  return (request, response, next) => {
     response.set("Cache-Control", "no-store");
     if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && request.get("Origin") !== trustedOrigin) {
-      return error(response, 403, "CSRF_DENIED", "The request origin is not allowed.");
+      return respondError(response, 403, "CSRF_DENIED", "The request origin is not allowed.");
     }
     next();
-  });
+  };
+}
+
+export function requireAdmin(secret: string): import("express").RequestHandler {
+  return async (request, response, next) => {
+    const userId = readToken(request, secret);
+    if (!userId) return respondError(response, 401, "AUTH_REQUIRED", "Sign in to continue.");
+    const result = await resolveSession(userId);
+    if (result.denied === "AUTH_REQUIRED") return respondError(response, 401, result.denied, "Sign in to continue.");
+    if (result.denied) return respondError(response, 403, result.denied, "Your account or role is inactive.");
+    if (!result.access.isSystemAdmin) return respondError(response, 403, "ADMIN_REQUIRED", "This action requires a system administrator.");
+    response.locals.actor = result.user;
+    next();
+  };
+}
+
+export function authRoutes(secret: string, trustedOrigin: string) {
+  const router = Router();
+  router.use(originPolicy(trustedOrigin));
   router.post("/login", rateLimit({
     windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: "draft-8", legacyHeaders: false,
-    handler: (_request, response) => error(response, 429, "RATE_LIMITED", "Too many sign-in attempts. Try again later."),
+    handler: (_request, response) => respondError(response, 429, "RATE_LIMITED", "Too many sign-in attempts. Try again later."),
   }), async (request, response) => {
     const input = login.safeParse(request.body);
-    if (!input.success) return error(response, 400, "VALIDATION_ERROR", "Enter a valid email and password.");
+    if (!input.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid email and password.");
     const { email, password } = input.data;
     const user = await User.findOne({ email }).select("+passwordHash").read("primary");
     const valid = await bcrypt.compare(password, user?.passwordHash ?? dummyHash);
-    const unauthorized = () => error(response, 401, "INVALID_CREDENTIALS", "Invalid email or password.");
+    const unauthorized = () => respondError(response, 401, "INVALID_CREDENTIALS", "Invalid email or password.");
     if (!user || !valid) return unauthorized();
     const result = await resolveSession(user.id, user.passwordHash);
     if ("denied" in result) return unauthorized();
@@ -108,10 +125,10 @@ export function authRoutes(secret: string, trustedOrigin: string) {
   });
   router.get("/me", async (request, response) => {
     const userId = readToken(request, secret);
-    if (!userId) return error(response, 401, "AUTH_REQUIRED", "Sign in to continue.");
+    if (!userId) return respondError(response, 401, "AUTH_REQUIRED", "Sign in to continue.");
     const result = await resolveSession(userId);
-    if (result.denied === "AUTH_REQUIRED") return error(response, 401, result.denied, "Sign in to continue.");
-    if (result.denied) return error(response, 403, result.denied, "Your account or role is inactive.");
+    if (result.denied === "AUTH_REQUIRED") return respondError(response, 401, result.denied, "Sign in to continue.");
+    if (result.denied) return respondError(response, 403, result.denied, "Your account or role is inactive.");
     return response.json(result);
   });
   router.post("/logout", (_request, response) => response.clearCookie(tokenName, cookie).json({ success: true }));
