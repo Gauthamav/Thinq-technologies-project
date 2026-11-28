@@ -1,22 +1,25 @@
 # Financial ERP Access Control
 
-This project implements role-based access control for a standalone financial ERP demo. The first milestone provides a TypeScript/Express API starter and policy functions for explicit permissions, branch visibility, and loan approval authority.
+This standalone ERP demo implements role-based access control. It uses a React/Vite frontend, a TypeScript/Express API and MongoDB.
 
-## Run the starter
+## Local development
 
-Use Node.js 22 or later.
+Use Node.js 22 or later and a running Docker Desktop installation. Start the dedicated local replica set and install dependencies.
 
 ```sh
-npm install
+docker compose up -d --wait
+npm ci
 npm test
+```
+
+Copy `backend/.env.example` to `backend/.env` if you do not already have one. Set an administrator email and password. Generate a session secret with `openssl rand -hex 48` and paste it into the local file. Keep the environment file private. MongoDB listens on loopback port 27018 and uses a dedicated Docker volume.
+
+```sh
+npm run seed
 npm start
 ```
 
-The server listens on loopback at port 5000 by default. Set `PORT` to override it. Check that the API is running with:
-
-```sh
-curl -i http://127.0.0.1:5000/api/v1/health
-```
+From another terminal run `npm run dev`, then open [the login screen](http://localhost:5173). Sign in with the seeded administrator credentials from your local environment file. Re-running the seed keeps the existing administrator and password. Use `docker compose stop` to stop MongoDB while keeping its data.
 
 ## Project references
 
@@ -28,4 +31,4 @@ curl -i http://127.0.0.1:5000/api/v1/health
 
 ## Implementation status
 
-The health endpoint is available. Policy functions are ready for a server-side access context loaded from persisted data. MongoDB models and seeding, authentication, role and permissions endpoints, branches and employees, audit and reports, notifications, protected demo operations, the Stitch-based frontend and Postman scenarios are pending.
+The local replica set, administrator and 38-permission catalogue seed, login/session/logout API, protected React landing page and authorization policy functions are implemented. The Roles page currently shows the signed-in role. Role and permissions management, branches and employees, audit, reports, notifications, protected demo operations and Postman scenarios are pending.
