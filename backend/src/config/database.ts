@@ -120,7 +120,18 @@ export function connectDatabase() {
   if (process.env.NODE_ENV === "production" && !/^mongodb(?:\+srv)?:\/\/[^:@/?#]+:[^@/?#]+@/i.test(uri)) {
     throw new Error("Production requires an authenticated MongoDB connection.");
   }
-  return mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
+  const production = process.env.NODE_ENV === "production";
+  if (production) {
+    const query = uri.indexOf("?");
+    const options = new URLSearchParams(query === -1 ? "" : uri.slice(query + 1));
+    const insecure = new Set(["tlsinsecure", "tlsallowinvalidcertificates", "tlsallowinvalidhostnames"]);
+    for (const [name, value] of options) {
+      if (insecure.has(name.toLowerCase()) && value.toLowerCase() !== "false") {
+        throw new Error("Production MongoDB requires TLS certificate and hostname verification.");
+      }
+    }
+  }
+  return mongoose.connect(uri, { serverSelectionTimeoutMS: 5000, ...(production && { tls: true }) });
 }
 
 export const Branch = mongoose.model("Branch", new Schema({

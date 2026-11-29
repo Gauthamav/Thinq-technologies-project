@@ -7,9 +7,10 @@ import { demoRoutes } from "./modules/demo/routes.js";
 import { rolesRoutes } from "./modules/roles/routes.js";
 import { AccessDenied, authRoutes, respondError } from "./modules/auth/routes.js";
 
-export function createApp(config?: { sessionSecret: string; trustedOrigin: string }) {
+export function createApp(config?: { sessionSecret: string; trustedOrigin: string; trustLocalProxy?: boolean }) {
   const app = express();
   app.disable("x-powered-by");
+  if (config?.trustLocalProxy) app.set("trust proxy", "loopback");
 
   app.use((_request, response, next) => {
     response.setHeader("X-Request-Id", randomUUID());

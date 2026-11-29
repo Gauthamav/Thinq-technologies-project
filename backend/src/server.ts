@@ -19,6 +19,6 @@ await connectDatabase();
 await migrateRolePermissions();
 await AuthSession.init();
 
-createApp({ sessionSecret, trustedOrigin }).listen(port, "127.0.0.1", () => {
+createApp({ sessionSecret, trustedOrigin, trustLocalProxy: process.env.TRUST_LOCAL_PROXY === "true" }).listen(port, "127.0.0.1", () => {
   console.log(`Access Control API listening on http://127.0.0.1:${port}`);
 });
