@@ -4,3 +4,12 @@ dist/
 .env
 .env.*
 !.env.example
+
+# Local design documents and credentials
+/docs/
+Task 1 - Access Control*.pdf
+.aws/
+*.pem
+*.key
+*.p12
+*.pfx

@@ -32,14 +32,6 @@ The local API connects as `thinq_api`, which has read/write access to the applic
 
 Open the `role_permissions` collection and expand `permissionIds`. Each role has one grant document, and each ID references a document in `permissions`. Startup and seeding migrate older records to this shape in a transaction.
 
-## Project references
-
-- [Requirements](docs/requirements.md)
-- [System design](docs/system-design.md)
-- [Database design](docs/database-design.md)
-- [API contracts](docs/api-design.md)
-- [Stitch designs](https://stitch.withgoogle.com/projects/4780681898304522149)
-
 ## Submission walkthrough
 
 1. Sign in as the seeded administrator. Use **Branches** to create branches and **Roles** to configure grants, branch scope and approval authority.
@@ -54,11 +46,11 @@ Run `npm run test:acceptance` after `npm test` with Docker running to repeat the
 
 The original brief covers access control. Customer and loan screens are sample operations for demonstrating enforcement. The selected-branch scope applies at role level. A loan approval requires an explicit grant, sufficient level, an authorized branch, and a configured amount limit.
 
-## Stitch screen coverage
+## App screens
 
-The workspace uses a persistent left sidebar on desktop and a menu overlay on smaller screens. The screen names and available project theme informed this implementation. The private Stitch image and HTML exports returned HTTP 401, so exact visual comparison is pending.
+The workspace uses a persistent left sidebar on desktop and a menu overlay on smaller screens.
 
-| Stitch screen | App route |
+| Screen | App route |
 | --- | --- |
 | 01 Login | `/login` |
 | 02 Roles & Permissions | `/roles` |
