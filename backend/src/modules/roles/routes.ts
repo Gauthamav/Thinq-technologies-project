@@ -4,7 +4,7 @@ import { Router } from "express";
 import type { Response } from "express";
 import { z } from "zod";
 import { AuditLog, Branch, Notification, Permission, Role, RolePermission, User } from "../../config/database.js";
-import { originPolicy, requireAdmin, respondError } from "../auth/routes.js";
+import { authorizedWrite, originPolicy, requireAdmin, respondError } from "../auth/routes.js";
 import { cloneRole, createRole, editRole, listRoles, pagination, replaceGrants, validGrants } from "./validation.js";
 
 type RoleRecord = {
@@ -127,11 +127,11 @@ function samePermissions(first: RoleDetail["permissions"], second: RoleInput["pe
 
 export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
   const router = Router();
-  const adminOnly = [originPolicy(trustedOrigin), requireAdmin(sessionSecret)];
+  const adminOnly = [originPolicy(trustedOrigin), ...requireAdmin(sessionSecret)];
 
   router.get("/roles", ...adminOnly, async (request, response) => {
     const parsed = listRoles.safeParse(request.query);
-    if (!parsed.success) return respondError(response, 400, "VALIDATION_ERROR", "Invalid role filters or pagination.");
+    if (!parsed.success) return respondError(response, 400, "VALIDATION_ERROR", "Invalid role filters or pagination.", parsed.error.issues);
     const { page, limit, search, status, branchScope, sortBy, sortOrder } = parsed.data;
     const match = {
       ...(status && { status }),
@@ -175,7 +175,7 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
 
   router.get("/branches", ...adminOnly, async (request, response) => {
     const parsed = z.object({ ...pagination, search: z.string().trim().max(100).default("") }).strict().safeParse(request.query);
-    if (!parsed.success) return respondError(response, 400, "VALIDATION_ERROR", "Invalid branch filters or pagination.");
+    if (!parsed.success) return respondError(response, 400, "VALIDATION_ERROR", "Invalid branch filters or pagination.", parsed.error.issues);
     const { page, limit, search } = parsed.data;
     const term = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
     const filter = search ? { $or: [{ name: term }, { code: term }] } : {};
@@ -192,7 +192,7 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
     const parsed = createRole.safeParse(request.body);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
-      return respondError(response, 400, "VALIDATION_ERROR", issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message);
+      return respondError(response, 400, "VALIDATION_ERROR", issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message, parsed.error.issues);
     }
     const data = parsed.data;
     if (!validateConfiguration(response, data)) return;
@@ -202,7 +202,7 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
     const requestId = String(response.getHeader("X-Request-Id"));
     const { permissions, approvalLimit, ...fields } = data;
     try {
-      const role = await mongoose.connection.transaction(async session => {
+      const role = await authorizedWrite(response, "admin", async session => {
         if (ids.length && await Branch.countDocuments({ _id: { $in: ids }, status: "ACTIVE" }).session(session) !== ids.length) {
           return "INVALID_BRANCH";
         }
@@ -223,7 +223,7 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
           message: `Role "${saved.name}" was created.`, requestId,
         }], { session });
         return detail;
-      }, { readConcern: { level: "snapshot" }, readPreference: "primary", writeConcern: { w: "majority" } });
+      });
       if (role === "INVALID_BRANCH") return respondError(response, 400, role, "Every selected branch must be active.");
       if (role === "PERMISSION_NOT_FOUND") return respondError(response, 404, role, "A catalogue permission is missing.");
       return response.status(201).json({ success: true, role });
@@ -249,7 +249,7 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
     const context = recordContext(response);
     const fields = "name" in data ? data : null;
     try {
-      const result = await mongoose.connection.transaction(async session => {
+      const result = await authorizedWrite(response, "admin", async session => {
         const current = await Role.findById(id).session(session);
         if (!current) return "ROLE_NOT_FOUND";
         if (current.systemKey === "SYSTEM_ADMIN") return "PROTECTED_ROLE";
@@ -308,7 +308,7 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
           await recordNotification(context, event, detail, `Role "${detail.name}" was ${detail.status === "ACTIVE" ? "activated" : "deactivated"}.`, session);
         }
         return detail;
-      }, transactionOptions);
+      });
       return sendRole(response, result);
     } catch (error) {
       if (duplicateName(error)) return respondError(response, 409, "DUPLICATE_ROLE_NAME", "A role with this name already exists.");
@@ -319,25 +319,28 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
   router.put("/roles/:id", ...adminOnly, async (request, response) => {
     const id = roleId.safeParse(request.params.id);
     const input = editRole.safeParse(request.body);
-    if (!id.success || !input.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid role ID and configuration.");
+    if (!id.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid role ID.", id.error.issues);
+    if (!input.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid role ID and configuration.", input.error.issues);
     if (validateConfiguration(response, input.data)) return updateRole(response, id.data, input.data);
   });
 
   router.put("/roles/:id/permissions", ...adminOnly, async (request, response) => {
     const id = roleId.safeParse(request.params.id);
     const input = replaceGrants.safeParse(request.body);
-    if (!id.success || !input.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid role ID, permissions and revision.");
+    if (!id.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid role ID.", id.error.issues);
+    if (!input.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid role ID, permissions and revision.", input.error.issues);
     if (validateConfiguration(response, input.data)) return updateRole(response, id.data, input.data);
   });
 
   router.post("/roles/:id/clone", ...adminOnly, async (request, response) => {
     const id = roleId.safeParse(request.params.id);
     const input = cloneRole.safeParse(request.body);
-    if (!id.success || !input.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid source role, new name and revision.");
+    if (!id.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid role ID.", id.error.issues);
+    if (!input.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid source role, new name and revision.", input.error.issues);
     const context = recordContext(response);
     const { name, description, status, expectedRevision } = input.data;
     try {
-      const result = await mongoose.connection.transaction(async session => {
+      const result = await authorizedWrite(response, "admin", async session => {
         const source = await Role.findById(id.data).session(session);
         if (!source) return "ROLE_NOT_FOUND";
         if (source.revision !== expectedRevision) return "REVISION_CONFLICT";
@@ -359,7 +362,7 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
         await recordAudit(context, "ROLE_CREATED", detail, session);
         await recordNotification(context, "ROLE_CREATED", detail, `Role "${name}" was created.`, session);
         return detail;
-      }, transactionOptions);
+      });
       return sendRole(response, result, 201);
     } catch (error) {
       if (duplicateName(error)) return respondError(response, 409, "DUPLICATE_ROLE_NAME", "A role with this name already exists.");
@@ -373,12 +376,13 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
       status: z.enum(["ACTIVE", "INACTIVE"]),
       expectedRevision: z.number().int().min(0),
     }).strict().safeParse(request.body);
-    if (!id.success || !input.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid role ID, status and revision.");
+    if (!id.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid role ID.", id.error.issues);
+    if (!input.success) return respondError(response, 400, "VALIDATION_ERROR", "Enter a valid role ID, status and revision.", input.error.issues);
 
     const actor: { id: string; name: string; email: string } = response.locals.actor;
     const requestId = String(response.getHeader("X-Request-Id"));
     const { status, expectedRevision } = input.data;
-    const result = await mongoose.connection.transaction(async session => {
+    const result = await authorizedWrite(response, "admin", async session => {
       const current = await Role.findById(id.data).session(session);
       if (!current) return "ROLE_NOT_FOUND";
       if (current.systemKey === "SYSTEM_ADMIN") return "PROTECTED_ROLE";
@@ -407,7 +411,7 @@ export function rolesRoutes(sessionSecret: string, trustedOrigin: string) {
         }], { session });
       }
       return detail;
-    }, { readConcern: { level: "snapshot" }, readPreference: "primary", writeConcern: { w: "majority" } });
+    });
 
     if (result === "ROLE_NOT_FOUND") return respondError(response, 404, result, "This role no longer exists.");
     if (result === "PROTECTED_ROLE") return respondError(response, 409, result, "The System Administrator role is protected.");

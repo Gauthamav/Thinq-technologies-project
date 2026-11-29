@@ -16,14 +16,18 @@ const roleSchema = new Schema({
   approvalLimit: { type: Schema.Types.Decimal128, default: null },
   revision: { type: Number, default: 0 },
   assignmentFence: { type: Number, default: 0 },
+  authorizationFence: { type: Number, default: 0 },
   createdBy: { type: Schema.Types.ObjectId, default: null },
 }, { timestamps: true, collection: "roles" });
+roleSchema.index({ status: 1, branchScope: 1, createdAt: -1, _id: -1 });
+roleSchema.index({ createdAt: -1, _id: -1 });
 roleSchema.index({ systemKey: 1 }, { unique: true, partialFilterExpression: { systemKey: { $type: "string" } } });
 
 const userSchema = new Schema({
   name: { type: String, required: true, trim: true, maxlength: 100 },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 254 },
   passwordHash: { type: String, required: true, select: false },
+  authorizationFence: { type: Number, default: 0 },
   roleId: { type: Schema.Types.ObjectId, required: true },
   branchId: { type: Schema.Types.ObjectId, default: null },
   status: { type: String, enum: statuses, required: true, default: "ACTIVE" },
@@ -40,6 +44,16 @@ permissionSchema.index({ module: 1, action: 1 }, { unique: true });
 export const Role = mongoose.model("Role", roleSchema);
 export const User = mongoose.model("User", userSchema);
 export const Permission = mongoose.model("Permission", permissionSchema);
+
+const sessionSchema = new Schema({
+  _id: { type: String, required: true },
+  userId: { type: Schema.Types.ObjectId, required: true },
+  expiresAt: { type: Date, required: true },
+  authorizationFence: { type: Number, default: 0 },
+}, { collection: "auth_sessions" });
+sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+sessionSchema.index({ userId: 1 });
+export const AuthSession = mongoose.model("AuthSession", sessionSchema);
 
 const grantSchema = new Schema({
   roleId: { type: Schema.Types.ObjectId, required: true, unique: true },
@@ -103,6 +117,9 @@ export const SystemGuard = mongoose.model("SystemGuard", new Schema({
 export function connectDatabase() {
   const uri = process.env.MONGODB_URI;
   if (!uri) throw new Error("Set MONGODB_URI in backend/.env.");
+  if (process.env.NODE_ENV === "production" && !/^mongodb(?:\+srv)?:\/\/[^:@/?#]+:[^@/?#]+@/i.test(uri)) {
+    throw new Error("Production requires an authenticated MongoDB connection.");
+  }
   return mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
 }
 
@@ -138,3 +155,26 @@ notificationSchema.index({ createdAt: -1, _id: -1 });
 
 export const AuditLog = mongoose.model("AuditLog", auditSchema);
 export const Notification = mongoose.model("Notification", notificationSchema);
+
+const customerSchema = new Schema({
+  branchId: { type: Schema.Types.ObjectId, required: true },
+  name: { type: String, required: true },
+  email: { type: String, default: null },
+  deletedAt: { type: Date, default: null },
+  approvalFence: { type: Number, default: 0 },
+}, { timestamps: true, collection: "customers" });
+customerSchema.index({ branchId: 1, createdAt: -1 });
+export const Customer = mongoose.model("Customer", customerSchema);
+
+const loanSchema = new Schema({
+  customerId: { type: Schema.Types.ObjectId, required: true },
+  branchId: { type: Schema.Types.ObjectId, required: true },
+  amount: { type: Schema.Types.Decimal128, required: true },
+  requiredApprovalLevel: { type: Number, required: true, min: 1 },
+  status: { type: String, enum: ["PENDING", "APPROVED"], default: "PENDING" },
+  approvedBy: { type: Schema.Types.ObjectId, default: null },
+  approvedAt: { type: Date, default: null },
+}, { timestamps: true, collection: "loans" });
+loanSchema.index({ branchId: 1, status: 1, createdAt: -1 });
+loanSchema.index({ customerId: 1 });
+export const Loan = mongoose.model("Loan", loanSchema);

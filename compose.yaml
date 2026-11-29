@@ -1,16 +1,26 @@
 name: thinq-rbac
 services:
   mongo:
-    image: mongo:7.0
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    build:
+      context: ./scripts
+      dockerfile: Mongo.Dockerfile
+    env_file:
+      - backend/.env.mongo
     ports:
       - "127.0.0.1:27018:27017"
     volumes:
       - mongo-data:/data/db
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "try { if (db.hello().isWritablePrimary) quit(0); rs.status(); } catch (e) { if (e.code === 94) rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]}); } quit(1);"]
+      test:
+        - CMD-SHELL
+        - >-
+          if [ -f /tmp/thinq-mongo-ready ]; then
+            mongosh --quiet 'mongodb://127.0.0.1:27017/?directConnection=true' --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)';
+          else
+            mongosh --quiet 'mongodb://127.0.0.1:27017/?directConnection=true' --file /opt/thinq/mongo-bootstrap.js >/dev/null 2>&1 && touch /tmp/thinq-mongo-ready;
+          fi
       interval: 3s
-      timeout: 5s
+      timeout: 8s
       retries: 30
 volumes:
   mongo-data:

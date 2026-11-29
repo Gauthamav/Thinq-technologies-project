@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
+import mongoose from "mongoose";
 import type { ErrorRequestHandler } from "express";
+import { adminRoutes } from "./modules/admin/routes.js";
+import { demoRoutes } from "./modules/demo/routes.js";
 import { rolesRoutes } from "./modules/roles/routes.js";
-import { authRoutes } from "./modules/auth/routes.js";
+import { AccessDenied, authRoutes, respondError } from "./modules/auth/routes.js";
 
 export function createApp(config?: { sessionSecret: string; trustedOrigin: string }) {
   const app = express();
@@ -15,7 +18,7 @@ export function createApp(config?: { sessionSecret: string; trustedOrigin: strin
 
   if (config) {
     app.use("/api/v1/auth", express.json({ limit: "16kb" }), authRoutes(config.sessionSecret, config.trustedOrigin));
-    app.use("/api/v1", express.json({ limit: "16kb" }), rolesRoutes(config.sessionSecret, config.trustedOrigin));
+    app.use("/api/v1", express.json({ limit: "16kb" }), rolesRoutes(config.sessionSecret, config.trustedOrigin), adminRoutes(config.sessionSecret, config.trustedOrigin), demoRoutes(config.sessionSecret, config.trustedOrigin));
   }
 
   app.get("/api/v1/health", (_request, response) => {
@@ -34,15 +37,25 @@ export function createApp(config?: { sessionSecret: string; trustedOrigin: strin
   });
 
   const handleError: ErrorRequestHandler = (error, _request, response, _next) => {
+    if (error instanceof AccessDenied) {
+      respondError(response, error.status, error.code, error.message);
+      return;
+    }
     const tooLarge = error.type === "entity.too.large";
     const badJson = error.type === "entity.parse.failed";
-    const status = tooLarge ? 413 : badJson ? 400 : 503;
+    const unavailable = error instanceof mongoose.Error.MongooseServerSelectionError ||
+      error instanceof mongoose.mongo.MongoNetworkError || error instanceof mongoose.mongo.MongoServerSelectionError ||
+      error instanceof mongoose.mongo.MongoNotConnectedError ||
+      (error instanceof mongoose.Error && /buffering timed out|connection is not open/.test(error.message));
+    const status = tooLarge ? 413 : badJson ? 400 : unavailable ? 503 : 500;
+    const code = tooLarge ? "REQUEST_TOO_LARGE" : badJson ? "VALIDATION_ERROR" : unavailable ? "DATABASE_UNAVAILABLE" : "INTERNAL_ERROR";
+    const message = tooLarge ? "Request body is too large." : badJson ? "Request body must be valid JSON."
+      : unavailable ? "The database is temporarily unavailable." : "Unable to complete the request.";
     response.status(status).json({
       success: false,
       error: {
-        code: tooLarge ? "REQUEST_TOO_LARGE" : badJson ? "VALIDATION_ERROR" : "AUTHORIZATION_UNAVAILABLE",
-        message: tooLarge ? "Request body is too large." : badJson ? "Request body must be valid JSON." : "Unable to verify access.",
-        requestId: response.getHeader("X-Request-Id"),
+        code, message, requestId: response.getHeader("X-Request-Id"),
+        ...(badJson && { details: [{ field: "body", message }] }),
       },
     });
   };

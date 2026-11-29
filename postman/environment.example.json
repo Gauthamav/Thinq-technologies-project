@@ -1,0 +1,36 @@
+{
+  "name": "Thinq ERP Local",
+  "values": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5173/api/v1",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "trustedOrigin",
+      "value": "http://localhost:5173",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "adminEmail",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "adminPassword",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "employeePassword",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    }
+  ],
+  "_postman_variable_scope": "environment"
+}

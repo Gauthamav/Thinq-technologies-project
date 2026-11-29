@@ -87,7 +87,12 @@ export function RoleList() {
   return <>
     <div className="mt-2 flex flex-wrap items-center justify-between gap-4">
       <h1 className="text-3xl font-bold tracking-tight">Roles &amp; Permissions</h1>
-      <Link className={primary} to="/roles/new">Create role</Link>
+      <div className="flex gap-2">
+        <a className={secondary} href={"/api/v1/reports/role-summary/export?" + new URLSearchParams({
+          search, ...(status && { status }), ...(scope && { branchScope: scope }), sortBy: sort.split(":")[0], sortOrder: sort.split(":")[1],
+        })}>Export CSV</a>
+        <Link className={primary} to="/roles/new">Create role</Link>
+      </div>
     </div>
     {actionError && <p role="alert" className="mt-5 rounded-lg bg-red-50 p-3 text-red-800">{actionError}</p>}
     {(feedback || typeof location.state?.createdName === "string") &&
@@ -141,6 +146,7 @@ export function RoleList() {
                   <div className="flex flex-wrap items-center gap-2">
                   <Link className={secondary} to={`/roles/${role.id}`} aria-label={`View ${role.name}`}>View</Link>
                   {!role.isProtected && <Link className={secondary} to={`/roles/${role.id}/edit`} aria-label={`Edit ${role.name}`}>Edit</Link>}
+                  <Link className={secondary} to={`/roles/${role.id}/clone`} aria-label={`Clone ${role.name}`}>Clone</Link>
                   {role.isProtected ? <span className="text-slate-600">Protected</span>
                     : <button className={secondary} disabled={updating} onClick={() => void updateStatus(role)}
                         aria-label={`${role.status === "ACTIVE" ? "Deactivate" : "Activate"} ${role.name}`}>

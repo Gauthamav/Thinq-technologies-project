@@ -66,14 +66,14 @@ No circular dependency between HTTP controllers: controllers call services; shar
 erDiagram
     ROLES ||--o{ USERS : assigned_to
     BRANCHES o|--o{ USERS : assigned_branch
-    ROLES ||--o{ ROLE_PERMISSIONS : grants
-    PERMISSIONS ||--o{ ROLE_PERMISSIONS : references
+    ROLES ||--|| ROLE_PERMISSIONS : grants
+    PERMISSIONS }o--o{ ROLE_PERMISSIONS : references
     BRANCHES ||--o{ CUSTOMERS : contains
     BRANCHES ||--o{ LOANS : contains
     ROLES ||--o{ AUDIT_LOGS : target_role
 ```
 
-Core collections from PDD §26: `roles`, `permissions`, `role_permissions`. User stores a single roleId, not a duplicated permission list. Ordinary employee account has its assigned branchId. Role contains scope mode and, where applicable, selected branch IDs, numeric approval level (default 0), optional approval limit and status. A protected stable system identity identifies the System Administrator role; a display name is not an authority check. A cloned role never inherits system administrator identity.
+Core collections from PDD §26: `roles`, `permissions`, `role_permissions`. Each grant document has one unique `roleId` and a `permissionIds` array. User stores a single roleId, not a duplicated permission list. Ordinary employee account has its assigned branchId. Role contains scope mode and, where applicable, selected branch IDs, numeric approval level (default 0), optional approval limit and status. A protected stable system identity identifies the System Administrator role; a display name is not an authority check. A cloned role never inherits system administrator identity.
 
 Supporting collections: `users`, `branches`, `audit_logs`, `notifications`, `customers` and `loans` (demo). Audit records retain actor and target references/snapshots. Notifications can use one event record visible to administrators; per-user read receipts are optional and not required in v1. Detailed schema and index definitions are deferred. An internal coordination record or equivalent shared write guard will be needed for concurrency-safe administrator invariants (see §9).
 
@@ -102,7 +102,7 @@ sequenceDiagram
     F-->>U: Admin Roles page or employee workspace
 ```
 
-No role selector or public registration. The backend derives the identity and role from stored assignments. Invalid credentials return a generic 401; inactive account/role denied. JWT contains subject (user ID), expiry and appropriate issuer/audience, not permission grants. On reload, fetch current session through an authenticated endpoint (proposed `/auth/me`). Logout clears the cookie; short token expiry limits replay, but clearing a cookie alone does not revoke stolen tokens. Server-side token revocation can be added if required. Cookie-based mutation routes need CSRF protection; cookie flags and origin policy are described below.
+No role selector or public registration. The backend derives the identity and role from stored assignments. Invalid credentials return a generic 401; inactive account/role denied. JWT contains subject (user ID), a unique session ID, expiry and appropriate issuer/audience. On reload, fetch current session through an authenticated endpoint (proposed `/auth/me`). Logout deletes the server-side session and clears the cookie. The session store has a TTL index for expired records. Cookie-based mutation routes need CSRF protection; cookie flags and origin policy are described below.
 
 ## 6. Main administrator journey
 
@@ -173,7 +173,7 @@ For list/export operations add the branch predicate to the database query. For r
 
 ### 7.3 Approval level and limit
 
-Role settings persist numeric level (default 0) and optional amount. For the demo loan approval operation require LOAN/APPROVE, branch access, positive approval level meeting the sample loan's required level, and amount within configured limit if present. Use the stored loan amount and status, not a value provided in the approval request. Demo policy: missing limit does not impose an amount cap; level and explicit permission still required. This is an illustrative policy only; production financial policy must clarify null limits, thresholds and workflows before use. No actual funds movement or multi-step approval engine. Level numbers and example limits are not mandatory mappings in the PDD.
+Role settings persist a numeric level (default 0) and an optional amount. The demo requires LOAN/APPROVE, branch access, a positive approval level meeting the loan's required level, and an explicit limit at least as high as the stored loan amount. An unset or zero limit denies a positive loan amount. Only pending loans can be approved. The example approval levels are illustrative. The demo records approval status and does not move funds.
 
 ### 7.4 Permission changes during an active session
 
@@ -193,7 +193,7 @@ sequenceDiagram
     B-->>E: 403 Forbidden
 ```
 
-Permission changes are visible to subsequent requests resolving access after the commit; no re-login required. The same mechanism handles role deactivation, employee deactivation, role reassignment and branch transfer. Frontend refreshes its access display at login, reload, focus and on relevant 403 responses. The backend is authoritative even while UI is stale. A request already authorized before a revocation may still complete; stronger in-flight revocation would require coordinated authorization/write concurrency control and is not promised in this version.
+Permission changes are visible to subsequent requests resolving access after the commit; no re-login required. The same mechanism handles role deactivation, employee deactivation, role reassignment and branch transfer. Frontend refreshes its access display at login, reload, focus and on relevant 403 responses. The backend is authoritative even while UI is stale. Protected mutations recheck authorization inside the write transaction. Session, user, and role writes serialize them with logout and changes to grants, branch scope, or approval authority. A mutation that commits before revocation can complete.
 
 ## 8. API and UI boundaries
 
@@ -210,9 +210,9 @@ Retain all eight PDD endpoints under the chosen API base:
 | GET | /permissions | Permissions |
 | PUT | /roles/:id/permissions | Permissions |
 
-Additional supporting endpoints will be defined in API design: auth, branches, users, reports, audit, notifications and demo customer/loan operations. Consistent JSON envelopes; 401 for invalid identity, 403 for denied authorization, 400 for validation, 404 for missing resources, 409 for uniqueness/protected-role conflicts and 5xx for unexpected failures. Scoped object lookups can return 404 to avoid revealing out-of-scope records; document the selected behavior in API contracts.
+The API design defines these supporting endpoints: auth, branches, users, reports, audit, notifications and demo customer/loan operations. Consistent JSON envelopes; 401 for invalid identity, 403 for denied authorization, 400 for validation, 404 for missing resources, 409 for uniqueness/protected-role conflicts and 5xx for unexpected failures. Scoped object lookups can return 404 to avoid revealing out-of-scope records; document the selected behavior in API contracts.
 
-Frontend workspaces: common login; admin Role List, Create Role, Edit Role, Permission Matrix, Role Details, Clone Role (six PDD views); Approval Levels navigation; basic branches/users screens; reports, audit and notifications; employee workspace with access-aware module display and protected demo actions. Admin routes are guarded for usability, not security. The backend enforces authority independently. Show loading, empty, error and validation states. Resolve the source's conflicting RBAC-003 label by using the six-screen list in §10; exact routes and layouts follow in frontend design.
+Frontend workspaces: common login; admin Role List, Create Role, Edit Role, Permission Matrix, Role Details, Clone Role (six PDD views); Approval Levels navigation; basic branches/users screens; reports, audit and notifications; employee workspace with access-aware module display and protected demo actions. Admin routes are guarded for usability, not security. The backend enforces authority independently. Show loading, empty, error and validation states. Resolve the source's conflicting RBAC-003 label by using the six-screen list in §10; the README maps the 18 screens to their implemented routes.
 
 ## 9. Integrity, security and concurrency
 
@@ -273,7 +273,6 @@ access-control-erp/
     system-design.md
     database-design.md
     api-design.md
-    frontend-design.md
   postman/
     collection.json
     environment.example.json
@@ -304,4 +303,4 @@ Postman and UI walkthrough: seed admin; login; create branches; create role with
 
 Future enhancements (not current scope): multiple roles per user, temporary assignments, time-based permissions, IP and device restrictions, maker-checker configuration, custom permission groups and dynamic approval workflows. Optional performance optimization: permission caching only with reliable invalidation after measurement.
 
-Next: database-design.md (exact fields, relations, indexes, guard record, constraints and sample documents), api-design.md (contracts, validation, errors and transactions), frontend-design.md (routes, layouts, forms and states). No implementation or deployment is claimed. Decisions not supplied by PDD include centralized demo branch/user administration, same-origin deployment, protected role marker, role-wide scope, CSV, in-app notifications and illustrative approval policy. Exact production auth, approval workflow and separate dependency PDDs are unavailable. Submission deadline remains unspecified.
+See [Database Design](database-design.md) for schema and indexes, [API Design](api-design.md) for contracts, and the [README](../README.md) for setup and screen routes. The local Docker Compose environment provides the transactional MongoDB replica set. Role-wide branch scope and the configured-limit requirement are the implemented demo policies.

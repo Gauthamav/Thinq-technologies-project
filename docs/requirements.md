@@ -118,7 +118,7 @@ Seed supported combinations (including ×). Administrators choose granted action
 - At least one active System Administrator must always exist. Protect the system role from deactivation or removal of administrative authority; validate administrator-account changes concurrency-safely so the last active administrator is never lost.
 - Only System Administrators create, edit, clone, activate and deactivate roles; only administrator may modify the matrix and approval settings in this demo. Proposed: administrative read/report/export/log routes also restricted to administrator.
 - Prevent privilege escalation: administrator authority comes from protected system identity, never a client-provided name, arbitrary role field or cloned role.
-- New sessions use latest permissions immediately. Proposed stronger rule: subsequent protected requests also use latest committed employee, role, permissions and branch data; no logout required for permission edits. Requests already authorized before revocation may require additional concurrency controls; do not claim instantaneous cancellation of in-flight requests.
+- New sessions use latest permissions immediately. Proposed stronger rule: subsequent protected requests also use latest committed employee, role, permissions and branch data; no logout required for permission edits. Protected writes resolve access again inside their database transaction and coordinate with concurrent role, employee, and session changes.
 - Deny by default. Validate actual target-record branch on backend; never rely only on client branch ID.
 
 ## 9. Search, reports, notifications and audit (PDD §§19–22)

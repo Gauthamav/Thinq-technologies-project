@@ -10,7 +10,9 @@
     "start": "node --env-file=backend/.env backend/dist/server.js",
     "seed": "node --env-file=backend/.env backend/dist/seeds/admin.js",
     "dev": "vite",
-    "test": "npm run build && node --test backend/test/*.test.mjs"
+    "test": "npm run build && node --test backend/test/*.test.mjs",
+    "seed:demo": "node --env-file=backend/.env backend/dist/seeds/demo.js",
+    "test:acceptance": "node --env-file=backend/.env backend/test/acceptance.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.9",

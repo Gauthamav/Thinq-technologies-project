@@ -1,12 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { useForm } from "react-hook-form";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes } from "react-router-dom";
 import { z } from "zod";
 import { api, ApiError } from "./api";
 import type { Session } from "./api";
+import { AdminArea, adminLinks, BusinessArea, EmployeePage } from "./admin";
 import { RoleForm, RoleList, RolePage } from "./roles";
 import "./index.css";
 
@@ -60,50 +61,101 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   );
 }
 
+function Sidebar({ session, onNavigate }: { session: Session; onNavigate?: () => void }) {
+  const admin = session.access.isSystemAdmin;
+  const access = adminLinks.slice(0, 3);
+  const organization = adminLinks.slice(3, 5);
+  const activity = adminLinks.slice(5);
+  const operations = ([
+    ["customers", "Customers", "CUSTOMER"], ["loans", "Loans", "LOAN"],
+  ] as const).filter(([, , module]) => session.access.permissions.some(permission => permission.module === module));
+  const nav = (links: readonly (readonly [string, string, ...string[]])[]) => links.map(([path, label]) =>
+    <NavLink key={path} onClick={onNavigate} className={({ isActive }) =>
+      "block rounded-lg px-3 py-2.5 text-sm font-medium " +
+      (isActive ? "bg-white text-ink" : "text-slate-200 hover:bg-white/10 hover:text-white")} to={"/" + path}>{label}</NavLink>);
+
+  return <div className="flex min-h-full flex-col px-4 py-5 text-white">
+    <Link to={admin ? "/roles" : "/workspace"} onClick={onNavigate} className="mb-7 flex items-center gap-3 px-2 font-semibold">
+      <span aria-hidden="true" className="grid size-9 place-items-center rounded-lg bg-white/15">F</span>
+      Financial ERP
+    </Link>
+    <nav aria-label="Workspace navigation" className="space-y-5">
+      {admin ? <>
+        <div><p className="mb-1 px-3 text-xs font-semibold text-slate-300">Access Control</p>{nav(access)}</div>
+        <div><p className="mb-1 px-3 text-xs font-semibold text-slate-300">Organization</p>{nav(organization)}</div>
+        <div><p className="mb-1 px-3 text-xs font-semibold text-slate-300">Activity</p>{nav(activity)}</div>
+      </> : <div>{nav([["workspace", "Employee Dashboard"]])}</div>}
+      {operations.length > 0 && <div>
+        <p className="mb-1 px-3 text-xs font-semibold text-slate-300">Operations</p>{nav(operations)}
+      </div>}
+    </nav>
+  </div>;
+}
+
 function Workspace({ session, onLogout, children }: { session: Session; onLogout: () => void; children?: ReactNode }) {
   const [logoutError, setLogoutError] = useState("");
   const [busy, setBusy] = useState(false);
+  const menu = useRef<HTMLDialogElement>(null);
   const admin = session.access.isSystemAdmin;
 
   return (
-    <div className="min-h-screen">
-      <header className="bg-ink text-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <span className="text-lg font-semibold">Financial ERP</span>
-          <div className="flex flex-wrap items-center gap-4">
-            <span className="text-sm text-slate-200">{session.user.name}</span>
-            <button className={button} disabled={busy} onClick={async () => {
-              setBusy(true);
-              setLogoutError("");
-              try {
-                await api("/auth/logout", { method: "POST" });
-                onLogout();
-              } catch (error) {
-                setLogoutError(error instanceof Error ? error.message : "Sign-out failed. Try again.");
-              } finally {
-                setBusy(false);
-              }
-            }}>Sign out</button>
+    <div className="min-h-screen lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)]">
+      <aside className="sticky top-0 hidden h-screen overflow-y-auto bg-ink lg:block">
+        <Sidebar session={session} />
+      </aside>
+      <dialog ref={menu} aria-label="Workspace menu"
+        className="fixed inset-y-0 left-0 right-auto m-0 h-dvh max-h-none w-[min(18rem,85vw)] overflow-y-auto bg-ink text-white shadow-xl backdrop:bg-slate-950/45 lg:hidden">
+        <button type="button" aria-label="Close menu" className="absolute right-3 top-3 rounded px-2 py-1 text-xl hover:bg-white/10"
+          onClick={() => menu.current?.close()}>×</button>
+        <Sidebar session={session} onNavigate={() => menu.current?.close()} />
+      </dialog>
+      <div className="min-w-0">
+        <header className="border-b border-slate-200 bg-white">
+          <div className="flex min-h-16 items-center justify-between gap-4 px-4 py-3 sm:px-8">
+            <div className="flex items-center gap-3">
+              <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold lg:hidden"
+                onClick={() => menu.current?.showModal()} aria-haspopup="dialog">Menu</button>
+              <span className="hidden text-sm font-semibold text-slate-600 sm:block">{admin ? "Administration" : "Employee workspace"}</span>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="hidden text-right sm:block">
+                <div className="text-sm font-semibold">{session.user.name}</div>
+                <div className="text-xs text-slate-600">{session.access.roleName}</div>
+              </div>
+              <button className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-60" disabled={busy} onClick={async () => {
+                setBusy(true);
+                setLogoutError("");
+                try {
+                  await api("/auth/logout", { method: "POST" });
+                  onLogout();
+                } catch (error) {
+                  setLogoutError(error instanceof Error ? error.message : "Sign-out failed. Try again.");
+                } finally {
+                  setBusy(false);
+                }
+              }}>Sign out</button>
+            </div>
           </div>
-        </div>
-      </header>
-      <main className="mx-auto max-w-6xl px-6 py-10">
-        {logoutError && <p role="alert" className="mb-5 text-red-800">{logoutError}</p>}
-        <p className="text-sm font-semibold text-action">{admin ? "Access Control" : session.access.roleName}</p>
-        {admin ? (children ?? <RoleList />) : (
-          <>
-          <h1 className="mt-2 text-3xl font-bold">Employee workspace</h1>
-          <ul className="mt-6 grid gap-4 sm:grid-cols-2">
-            {session.access.permissions.map(permission => (
-              <li key={permission.module} className="rounded-xl border border-slate-200 bg-white p-5">
-                <h2 className="font-semibold">{permission.module}</h2>
-                <p className="mt-1 text-sm text-slate-600">{permission.actions.join(", ")}</p>
-              </li>
-            ))}
-          </ul>
-          </>
-        )}
-      </main>
+        </header>
+        <main className="mx-auto max-w-7xl px-4 py-7 sm:px-8">
+          {logoutError && <p role="alert" className="mb-5 text-red-800">{logoutError}</p>}
+          {children ?? (admin ? <RoleList /> : (
+            <>
+              <h1 className="text-3xl font-bold">Employee Dashboard</h1>
+              <p className="mt-2 text-slate-600">Signed in as {session.access.roleName}</p>
+              <ul className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {session.access.permissions.map(permission => (
+                  <li key={permission.module} className="rounded-xl border border-slate-200 bg-white p-5">
+                    <h2 className="font-semibold">{permission.module === "CUSTOMER" ? <Link to="/customers" className="text-action">Customers</Link>
+                      : permission.module === "LOAN" ? <Link to="/loans" className="text-action">Loans</Link> : permission.module}</h2>
+                    <p className="mt-1 text-sm text-slate-600">{permission.actions.join(", ")}</p>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ))}
+        </main>
+      </div>
     </div>
   );
 }
@@ -122,6 +174,29 @@ function App() {
     });
     return () => controller.abort();
   }, [attempt]);
+
+  const signedIn = Boolean(session);
+  useEffect(() => {
+    if (!signedIn) return;
+    let request: AbortController | undefined;
+    const refreshSession = () => {
+      request?.abort();
+      const current = new AbortController();
+      request = current;
+      api<Session>("/auth/me", { signal: current.signal }).then(setSession).catch(error => {
+        if (!current.signal.aborted && error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          setSession(null);
+        }
+      });
+    };
+    window.addEventListener("focus", refreshSession);
+    window.addEventListener("erp-access-changed", refreshSession);
+    return () => {
+      window.removeEventListener("focus", refreshSession);
+      window.removeEventListener("erp-access-changed", refreshSession);
+      request?.abort();
+    };
+  }, [signedIn]);
 
   if (session === undefined) return (
     <main className="grid min-h-screen place-items-center">
@@ -147,6 +222,14 @@ function App() {
       <Route path="/roles/:id" element={adminPage(<RolePage mode="view" />)} />
       <Route path="/roles/:id/edit" element={adminPage(<RolePage mode="edit" />)} />
       <Route path="/roles/:id/clone" element={adminPage(<RolePage mode="clone" />)} />
+      {adminLinks.filter(([path]) => path !== "roles").map(([path]) =>
+        <Route key={path} path={"/" + path} element={adminPage(<AdminArea section={path} />)} />)}
+      <Route path="/employees/new" element={adminPage(<EmployeePage />)} />
+      <Route path="/employees/:id" element={adminPage(<EmployeePage />)} />
+      {(["customers", "loans"] as const).map(section =>
+        <Route key={section} path={"/" + section} element={session
+          ? <Workspace session={session} onLogout={() => setSession(null)}><BusinessArea key={section} session={session} section={section} /></Workspace>
+          : <Navigate to="/login" replace />} />)}
       <Route path="/workspace" element={session && home !== "/workspace" ? <Navigate to={home} replace /> : workspace} />
       <Route path="*" element={<Navigate to={session ? home : "/login"} replace />} />
     </Routes>

@@ -157,17 +157,21 @@ Index (createdAt, _id); optional (targetRoleId, createdAt). Shared administrator
 
 Internal collection, seeded once. No UI/API. All user mutations that could affect administrator population use this common guard before checking and mutating the invariant. Conflicting transactions retry and re-evaluate. An independent count without a shared write guard permits write skew. Protect system role independently.
 
+### 4.6 auth_sessions
+
+Each sign-in writes a session document keyed by the signed token's session ID. It stores the user ID and expiry date. A TTL index removes expired sessions. Logout removes the matching document immediately. Protected mutations write coordination counters on the session, user, and role within the mutation transaction so that concurrent logout or authority changes cannot leave a stale write authorized.
+
 ## 5. Demo business collections
 
 ### customers
 
-_id ObjectId; branchId required ObjectId; name required String; email optional String; createdAt, updatedAt Date. Index (branchId, createdAt); optional branchId + name search. Demo creation and updates validate branch; scoped reads/writes use actual record branch. Deletion, if offered in demo, rejects if referenced by loans (coordinate customer/loan creation/deletion or use soft deletion; prefer soft deletion with deletedAt Date/null and exclude deleted records). No production customer management.
+_id ObjectId; branchId required ObjectId; name required String; email optional String; createdAt, updatedAt Date. Approval uses an internal customer write counter to coordinate with customer soft deletion. Index (branchId, createdAt); optional branchId + name search. Demo creation and updates validate branch; scoped reads/writes use actual record branch. Deletion, if offered in demo, rejects if referenced by loans (coordinate customer/loan creation/deletion or use soft deletion; prefer soft deletion with deletedAt Date/null and exclude deleted records). No production customer management.
 
 ### loans
 
 _id ObjectId; customerId required ObjectId; branchId required ObjectId matching customer branch at creation; amount required positive Decimal128; requiredApprovalLevel positive integer (demo fixture configuration); status PENDING/APPROVED, default PENDING; approvedBy ObjectId/null; approvedAt Date/null; createdAt, updatedAt Date. Index (branchId,status,createdAt), customerId. Demo approval reads actual amount, branch and required level, requires LOAN/APPROVE, branch access, positive role level >= required level, and configured cap >= amount. Use conditional update on pending state; never trust amount/branch from approval request. No payment or multi-stage workflow.
 
-**Open policy conflict:** requirements.md §6 states missing approval limit fails closed, while system-design.md §7.3 states null imposes no cap. The PDD says optional and used for future approvals, without defining null semantics. Recommended for this financial demo: null means not configured, deny approval; explicit zero denies positive amount. Await confirmation and reconcile previous documents before finalizing. Schema supports either policy without migration.
+**Demo approval policy:** An unset limit denies approval. An explicit zero limit also denies any positive amount. The API checks the amount and level on the stored loan.
 
 ## 6. Worked example (aliases, not actual ObjectIds)
 
@@ -184,10 +188,7 @@ _id ObjectId; customerId required ObjectId; branchId required ObjectId matching 
 {"_id":"p4","module":"LOAN","action":"APPROVE"}
 ```
 ```json
-{"roleId":"role-cashier","permissionId":"p1"}
-{"roleId":"role-cashier","permissionId":"p2"}
-{"roleId":"role-cashier","permissionId":"p3"}
-{"roleId":"role-cashier","permissionId":"p4"}
+{"roleId":"role-cashier","permissionIds":["p1","p2","p3","p4"]}
 ```
 ```json
 {"_id":"user-rahul","name":"Rahul","email":"rahul@abc.example","roleId":"role-cashier","branchId":"branch-kochi","status":"ACTIVE"}
@@ -199,12 +200,12 @@ Password hash and metadata omitted from example. Approval limit shown as seriali
 1. Verify JWT; get subject/user ID. Read current user and role from primary, check both ACTIVE. Resolve administrator identity from protected systemKey, never role display name. Read mappings and referenced permissions in a consistent committed snapshot. Fail closed on errors or missing references.
 2. Require explicit module/action pair for business routes. Admin routes require protected administrator identity. For scoped operations construct server-side allowed branch predicate: assigned current user.branchId; selected role.selectedBranchIds; all no branch restriction. No assigned branch under ASSIGNED_BRANCH means deny. Apply scope to list/export queries and actual record-ID reads, updates/deletes. For create validate target branch and membership; do not accept arbitrary operator filters.
 3. Approval checks apply only to demo approval operation; use stored record fields and conditional status write. Deny on missing grants or branch access. Return safe errors per API design.
-4. When admin revokes a grant, transaction removes mapping, increments revision, writes audit and notification. Next protected request resolving after commit denies action. No JWT permission array and no Redis. Already-authorized in-flight operations are not automatically canceled.
+4. When admin revokes a grant, transaction updates the permission ID array, increments revision, writes audit and notification. Next protected request resolving after commit denies action. No JWT permission array and no Redis. Protected mutations recheck current access in their write transactions and coordinate with role, employee and session changes.
 
 ## 8. Transactions, concurrency and indexing
 
 - Role create: validate name, scopes and catalogue; create role + nonempty grants + audit + notification in one transaction. Unique index is authority for duplicate-name race (map to conflict).
-- Role edit and grant replacement: conditional revision update, validate final configuration, write mappings and events atomically. Expected revision in API prevents silent overwrite; no-op changes do not increment revision or emit misleading events. Clone reads a consistent source configuration, uses a new unique name, copies settings/grants only and never systemKey or assignments. Proposed clone default inactive to allow review; can activate explicitly (not specified by PDD).
+- Role edit and grant replacement: conditional revision update, validate final configuration, write the grant document and events atomically. Expected revision in API prevents silent overwrite; no-op changes do not increment revision or emit misleading events. Clone reads a consistent source configuration, uses a new unique name, copies settings/grants only and never systemKey or assignments. Proposed clone default inactive to allow review; can activate explicitly (not specified by PDD).
 - Role status mutation and user role assignment: both write relevant role assignmentFence in same transaction before checking active status. Coordinate reassignment with affected roles in deterministic order, retry conflicts. Separate fence avoids changing visible config revision simply because user count changes. Role can be deactivated after assignment, but a later assignment to inactive role is rejected.
 - Last-admin invariant: administrator account deactivation/reassignment and any other population-reducing operation acquire shared guard, verify post-change active admin count >=1, commit or reject. Seed idempotently; protected system role cannot be disabled. Ensure protected admin cannot be cloned into another admin identity.
 - Authorization reads use consistent committed snapshots and primary read preference. Transactional writes use majority write concern; retry transient transaction errors with bounded retries. Database failure denies operation; do not return success before commit. Snapshots do not guarantee immediate cancellation of previously authorized work.
@@ -216,14 +217,14 @@ Seed 38 valid permission pairs, one protected SYSTEM_ADMIN role (all 38 grants; 
 
 ## 10. Acceptance checks (Postman and UI)
 
-- Duplicate role names regardless of case; duplicate module/action and role/grant mappings; invalid fields and references; zero grants; unsupported action; empty selected branches.
+- Duplicate role names regardless of case; duplicate module/action and permission IDs in each role grant document; invalid fields and references; zero grants; unsupported action; empty selected branches.
 - Create/edit/clone/activate/deactivate; inactive role assignment refused; clone does not copy users/system key; protect final administrator, including concurrent mutations.
 - Current permissions after revocation with same JWT; inactive role/account; branch transfer; selected/all/assigned scopes; cross-branch record access; direct API requests from non-admin; lookup failures deny.
-- Approval limits, level, missing permission, missing limit (pending policy), wrong branch, repeated approval; amount from stored loan, not request.
+- Approval limits, level, missing permission, missing limit, wrong branch, repeated approval; amount from stored loan, not request.
 - Transaction rollback preserves grants/logs/notifications; concurrent role edit conflict; reports/CSV counts and filters; log and notification event correctness; bootstrap idempotency.
 
 ## 11. Remaining assumptions and traceability
 
 PDD §15–16: role fields and catalogue; §17–18: uniqueness, minimum permission, inactive assignment, administrator protection; §19–22: report queries, notifications and audit; §23–26: grouped API representation mapped to three core collections; §27–29: backend authorization, branch checks, error cases, revocation and concurrency. Enterprise Recommendation: role→module→actions/data scope→approval level; role-wide scope selected in v1, not per-module. Other PDDs are unavailable. Additional collections and details are proposed standalone design, not source-mandated database schema.
 
-Discuss missing-limit policy before finalizing. Other defaults proposed here: Decimal128 monetary storage; normalized email and name; clone defaults inactive; protected admin settings read-only; audit/notification event fields; demo customer soft delete. Exact API shapes, frontend layouts and implementation are next steps. No database or code has been deployed.
+ Other defaults proposed here: Decimal128 monetary storage; normalized email and name; clone defaults inactive; protected admin settings read-only; audit/notification event fields; demo customer soft delete. The [API design](api-design.md) defines response shapes. The local application and database are reproducible from the [README](../README.md).
